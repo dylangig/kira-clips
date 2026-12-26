@@ -613,6 +613,41 @@
       margin-top: 2px;
     }
 
+    /* Galeria de miniaturas (Videos Largos) */
+    .thumbs-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 22px;
+    }
+    .thumb-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      transition: transform 0.16s ease, border-color 0.16s ease;
+    }
+    .thumb-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(139, 133, 255, 0.55);
+    }
+    .thumb-card img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: cover;
+      display: block;
+    }
+    .thumb-card-foot {
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      font-size: 12px;
+    }
+    .thumb-card-foot strong { color: var(--text); font-weight: 600; }
+    .thumb-card-foot span { color: var(--muted); font-size: 11px; }
+
     /* CTA final */
     .final-cta {
       max-width: 760px;
@@ -672,6 +707,7 @@
       .demos-card { grid-template-columns: 1fr; padding: 18px; gap: 20px; }
       .demos-player-col .media-box.after { max-width: 280px; }
       .grid-3, .grid-4, .grid-2 { grid-template-columns: 1fr; }
+      .thumbs-grid { grid-template-columns: repeat(2, 1fr); gap: 10px; }
       .nav-links { display: none; }
     }
   </style>
@@ -685,7 +721,8 @@
       </a>
       <nav class="nav-links">
         <a href="#comparativa">Antes / Después</a>
-        <a href="#ejemplos">Ejemplos</a>
+        <a href="#ejemplos">Shorts</a>
+        <a href="#videos-largos">Videos Largos</a>
         <a href="#capturas">La app</a>
         <a href="#juegos">Juegos</a>
         <a href="#faq">FAQ</a>
@@ -886,12 +923,71 @@
       </div>
     </section>
 
+    <section id="videos-largos">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">YouTube · Videos Largos y Miniaturas</div>
+          <h2>Gameplays editados por partida y miniaturas 1280×720 en segundos</h2>
+          <p>No solo Shorts: recortá los tiempos muertos de cada partida, armá 3 portadas A/B/C para YouTube Studio y subí directo con capítulos.</p>
+        </div>
+
+        <div class="thumbs-grid">
+          <div class="thumb-card">
+            <img src="assets/thumb_clasica.jpg" alt="Miniatura estilo Clásica con campeón, ítems y KDA generada por Kira Clips" loading="lazy" />
+            <div class="thumb-card-foot">
+              <strong>Clásica + ítems</strong>
+              <span>KDA · 1280×720</span>
+            </div>
+          </div>
+          <div class="thumb-card">
+            <img src="assets/thumb_bicolor.jpg" alt="Miniatura estilo Texto bicolor abajo generada por Kira Clips" loading="lazy" />
+            <div class="thumb-card-foot">
+              <strong>Bicolor abajo</strong>
+              <span>2 colores · Glow</span>
+            </div>
+          </div>
+          <div class="thumb-card">
+            <img src="assets/thumb_item_heroe.jpg" alt="Miniatura estilo Ítem héroe con eco neón generada por Kira Clips" loading="lazy" />
+            <div class="thumb-card-foot">
+              <strong>Ítem héroe</strong>
+              <span>Eco neón · Dato</span>
+            </div>
+          </div>
+          <div class="thumb-card">
+            <img src="assets/thumb_duelo.jpg" alt="Miniatura estilo Duelo VS generada por Kira Clips" loading="lazy" />
+            <div class="thumb-card-foot">
+              <strong>Duelo VS</strong>
+              <span>Matchup limpio</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid-3">
+          <div class="card">
+            <span class="step-num">7 ESTILOS</span>
+            <h3>Creador visual + Pack A/B/C</h3>
+            <p>Elegí entre Clásica, Bicolor, Globo, Ítem héroe, Stats, Momento VOD y Placa FINAL. Arrastrá el texto sobre la preview, buscá ítems en español o inglés y probá 3 versiones distintas en un clic.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">SIN RELLENO</span>
+            <h3>Recorte por partida + capítulos</h3>
+            <p>Cruza tu VOD con los eventos del juego y la transcripción para cortar muertes largas y tiempos muertos, dejando el gameplay listo con capítulos para YouTube.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">EN AUTOMÁTICO</span>
+            <h3>Publicador + Biblioteca de estilo</h3>
+            <p>Programá tu cola de Shorts y TikToks con horarios automáticos, y entrená a la IA con tus propios ganchos, frases de miniatura y canales de referencia.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section id="capturas">
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">La app por dentro</div>
-          <h2>Procesá, revisá y armá miniaturas desde un solo lugar</h2>
-          <p>Capturas reales de Kira Clips en Windows. Cambiá de pestaña para ver cada etapa del flujo.</p>
+          <h2>Procesá, editá, armá portadas y programá desde un solo lugar</h2>
+          <p>Capturas reales de Kira Clips v4.6.8 en Windows. Cambiá de pestaña para recorrer todo el flujo.</p>
         </div>
 
         <!-- Capturas reales de la app Kira Clips -->
@@ -909,6 +1005,12 @@
               </button>
               <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="largos">
                 Videos Largos y miniaturas
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="publicador">
+                Publicador automático
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="biblioteca">
+                Biblioteca de estilo
               </button>
             </div>
             <span class="chip vio">Captura real</span>
@@ -934,7 +1036,23 @@
               <source media="(max-width: 720px)" srcset="assets/app_largos_mobile.png" />
               <img
                 src="assets/app_largos.png"
-                alt="Kira Clips — Vista Videos Largos con creador rápido de miniaturas 1280x720 en vivo"
+                alt="Kira Clips — Vista Videos Largos con creador de miniaturas en 7 estilos, vista feed y pack dinámico A/B/C"
+                loading="lazy"
+              />
+            </picture>
+            <picture class="showcase-shot" data-shot="publicador">
+              <source media="(max-width: 720px)" srcset="assets/app_publicador_mobile.png" />
+              <img
+                src="assets/app_publicador.png"
+                alt="Kira Clips — Vista Publicador automático con cola programada para YouTube Shorts y TikTok e inspector de copy"
+                loading="lazy"
+              />
+            </picture>
+            <picture class="showcase-shot" data-shot="biblioteca">
+              <source media="(max-width: 720px)" srcset="assets/app_biblioteca_mobile.png" />
+              <img
+                src="assets/app_biblioteca.png"
+                alt="Kira Clips — Vista Biblioteca de estilo con ganchos, frases de miniatura y análisis de portadas de canales referentes"
                 loading="lazy"
               />
             </picture>
@@ -1101,7 +1219,9 @@
       const captions = {
         galeria: '<strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, habilidades Q/W/E/R, ganchos, subtítulos con fuentes propias, zoom y montajes desde un solo lugar.',
         procesar: '<strong>Procesar VOD:</strong> pegá un link de Twitch o elegí una grabación local; el pipeline recorre Whisper, eventos del juego, IA y render FFmpeg en vivo.',
-        largos: '<strong>Videos Largos y miniaturas:</strong> armá gameplays editados por partida y probá miniaturas 1280×720 con campeones, skins e ítems al instante.'
+        largos: '<strong>Videos Largos y miniaturas:</strong> 7 estilos de portada 1280×720, texto arrastrable, Vista feed, buscador de ítems ES/EN y pack A/B/C para YouTube Studio.',
+        publicador: '<strong>Publicador automático:</strong> conectá YouTube Shorts y TikTok, editá copy/hashtags por clip y dejá la cola programada con horarios automáticos.',
+        biblioteca: '<strong>Biblioteca de estilo:</strong> definí tu tono, guardá tus ganchos y frases de miniatura, y analizá portadas y títulos de canales referentes con IA.'
       };
       const tabs = document.querySelectorAll('.showcase-tab');
       const shots = document.querySelectorAll('.showcase-shot');
