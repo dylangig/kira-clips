@@ -1503,10 +1503,73 @@ def generar_capitulos_youtube(
     return capitulos, "\n\n".join(lineas_desc).strip()
 
 
+def extraer_tira_frames_tramo(
+    vod_path: str | Path,
+    inicio_s: float,
+    fin_s: float,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    n_frames: int = 6,
+    ancho: int = 320,
+) -> list[dict[str, Any]]:
+    """Extrae miniaturas JPEG equidistantes dentro de [inicio_s, fin_s] usando FFmpeg local (sin IA)."""
+    ini = max(0.0, float(inicio_s))
+    fin = max(ini, float(fin_s))
+    dur = max(0.0, fin - ini)
+    n = max(2, min(8, int(n_frames)))
+    w = max(120, min(640, int(ancho)))
+    if dur <= 0.1:
+        tiempos = [ini]
+    elif n == 1:
+        tiempos = [ini + dur * 0.5]
+    else:
+        tiempos = [ini + dur * (i / float(n - 1)) for i in range(n)]
+        # Evitar caer exactamente en el ultimo frame del archivo
+        tiempos[-1] = max(ini, fin - 0.15)
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    resultados: list[dict[str, Any]] = []
+    for t_s in tiempos:
+        cmd = [
+            str(ffmpeg_bin),
+            "-y",
+            "-v",
+            "error",
+            "-ss",
+            f"{t_s:.2f}",
+            "-i",
+            str(vod_path),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={w}:-2",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "-q:v",
+            "5",
+            "pipe:1",
+        ]
+        try:
+            r = subprocess.run(
+                cmd,
+                capture_output=True,
+                timeout=12,
+                creationflags=creationflags,
+            )
+            if r.returncode == 0 and r.stdout:
+                resultados.append({"t_vod": round(float(t_s), 2), "jpg_bytes": r.stdout})
+        except Exception:
+            continue
+    return resultados
+
+
 __all__ = [
     "analizar_actividad_tramos",
     "detectar_encoder_video_largo",
     "evaluar_tramo_dudoso_ia",
+    "extraer_tira_frames_tramo",
     "detectar_partidas_vod",
     "generar_capitulos_youtube",
     "generar_plan_cortes",

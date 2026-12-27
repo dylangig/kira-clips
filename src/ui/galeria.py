@@ -2035,6 +2035,39 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     content=ft.Text(f"v{max(2, ver_n)}", size=9.5, weight=ft.FontWeight.W_600, color=CYAN),
                 )
             )
+        badge_score: list[ft.Control] = []
+        _sc_val = None
+        _sc_base = None
+        _sc_vis = None
+        try:
+            if meta_it.get("score_vision") is not None:
+                _sc_vis = float(meta_it["score_vision"])
+        except (TypeError, ValueError):
+            _sc_vis = None
+        try:
+            if meta_it.get("score") is not None:
+                _sc_base = float(meta_it["score"])
+        except (TypeError, ValueError):
+            _sc_base = None
+        _sc_val = _sc_vis if _sc_vis is not None else _sc_base
+        if _sc_val is not None:
+            _sc_col = GREEN if _sc_val >= 8.5 else (AMBER if _sc_val >= 7.0 else MUTED)
+            if _sc_vis is not None and _sc_base is not None:
+                _sc_tip = f"Puntaje: {_sc_vis:.1f}/10 (Visión) · Base: {_sc_base:.1f}/10"
+            elif _sc_vis is not None:
+                _sc_tip = f"Puntaje: {_sc_vis:.1f}/10 (Visión)"
+            else:
+                _sc_tip = f"Puntaje: {_sc_val:.1f}/10"
+            badge_score.append(
+                ft.Container(
+                    bgcolor=ft.Colors.with_opacity(0.14, _sc_col),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.35, _sc_col)),
+                    border_radius=6,
+                    padding=ft.Padding.symmetric(horizontal=5, vertical=1),
+                    tooltip=_sc_tip,
+                    content=ft.Text(f"★ {_sc_val:.1f}", size=9.5, weight=ft.FontWeight.W_600, color=_sc_col),
+                )
+            )
         _thumb_path = None
         for _cand_th in ("portada.png", "miniatura.png", "thumb.jpg"):
             _p_th = carpeta / _cand_th
@@ -2115,6 +2148,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                         bgcolor=estado_col,
                                     ),
                                     ft.Text(estado_lbl, size=10, color=estado_col),
+                                    *badge_score,
                                     *badge_ver,
                                 ],
                                 spacing=4,
@@ -2699,11 +2733,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
                             if "duracion" in d_m:
                                 d_m["duracion"] = round(dur, 2)
                                 cambio_m = True
+                            if es_full and d_m.get("inicio_orig") is not None and d_m.get("fin_orig") is not None:
+                                d_m["inicio"] = d_m["inicio_orig"]
+                                d_m["fin"] = d_m["fin_orig"]
+                                cambio_m = True
                             if d_m.get("habilidades_aplicadas"):
                                 d_m["habilidades_aplicadas"] = False
                                 cambio_m = True
                             if cambio_m:
                                 jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
+                    if es_full:
+                        (vp.parent / "habilidades_casts.json").unlink(missing_ok=True)
                 except Exception:
                     pass
             except Exception as ex:
@@ -4083,6 +4123,37 @@ def construir_vista_galeria(ctx: dict) -> dict:
         size=11.5,
         color=MUTED,
     )
+    _hab_state: dict[str, Any] = {"carpeta": None, "items": []}  # list[tuple[dict, ft.Checkbox]]
+    hab_casts_lista = ft.Row(wrap=True, spacing=6, run_spacing=4, visible=False)
+
+    def _poblar_chips_casts_hab(casts: list[dict], carpeta_p: Path | None) -> None:
+        _hab_state["carpeta"] = str(carpeta_p) if carpeta_p is not None else None
+        _hab_state["items"] = []
+        hab_casts_lista.controls.clear()
+        for c in casts or []:
+            try:
+                t_c = float(c.get("t", 0.0))
+            except (TypeError, ValueError):
+                continue
+            tecla_c = str(c.get("tecla") or "?").upper()
+            etq_tipo = " · recast" if str(c.get("tipo") or "") == "recast" else ""
+            chk_h = ft.Checkbox(
+                label=f"{t_c:04.1f}s {tecla_c}{etq_tipo}",
+                value=True,
+                active_color=GOLD,
+                check_color="#FFFFFF",
+            )
+            _hab_state["items"].append((c, chk_h))
+            hab_casts_lista.controls.append(
+                ft.Container(
+                    bgcolor=SURFACE_ALT,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=8,
+                    padding=ft.Padding.only(left=2, right=6, top=0, bottom=0),
+                    content=chk_h,
+                )
+            )
+        hab_casts_lista.visible = bool(hab_casts_lista.controls)
 
     def _actualizar_estado_habilidades_gal(carpeta: Path | None) -> None:
         if carpeta is None:
@@ -4090,6 +4161,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             lbl_hab_estado.color = MUTED
             btn_quitar_hab.visible = False
             btn_elegir_vod_hab.visible = False
+            _poblar_chips_casts_hab([], None)
             return
         carpeta_p = Path(carpeta)
         meta_h = _leer_json_dict(carpeta_p / "metadata.json")
@@ -4100,23 +4172,34 @@ def construir_vista_galeria(ctx: dict) -> dict:
         aplicadas = bool(meta_h.get("habilidades_aplicadas"))
         n_casts = int(meta_h.get("habilidades_casts") or 0)
         tiene_rango = meta_h.get("inicio") is not None and meta_h.get("fin") is not None
+        tiene_subs = bool(meta_h.get("subtitulos_config"))
 
         vod_res = None
+        casts_prev: list[dict] = []
         try:
             import habilidades_hud as _hab_hud
             vod_res = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
+            if sidecar_ok:
+                casts_prev = _hab_hud.cargar_casts_clip(carpeta_p)
         except Exception:
             vod_res = None
+            casts_prev = []
+
+        _poblar_chips_casts_hab(casts_prev, carpeta_p)
+        nota_subs = " (tiene subtítulos — podés destildar o no aplicar)" if tiene_subs else ""
 
         if aplicadas or pre_hab_ok:
             det_c = f" ({n_casts} casts)" if n_casts > 0 else ""
             lbl_hab_estado.value = f"Habilidades aplicadas en este clip{det_c}."
             lbl_hab_estado.color = GREEN
+        elif sidecar_ok and casts_prev:
+            lbl_hab_estado.value = f"{len(casts_prev)} cast(s) listos: destildá los que quieras omitir y tocá «Aplicar habilidades».{nota_subs}"
+            lbl_hab_estado.color = GOLD
         elif sidecar_ok:
             lbl_hab_estado.value = "Casts ya detectados y listos para aplicar."
             lbl_hab_estado.color = GOLD
         elif vod_res is not None and tiene_rango:
-            lbl_hab_estado.value = f"Listo para detectar desde {vod_res.name}."
+            lbl_hab_estado.value = f"Listo para detectar desde {vod_res.name} (no se quema solo).{nota_subs}"
             lbl_hab_estado.color = MUTED
         elif vod_res is None:
             lbl_hab_estado.value = "VOD original no encontrado automáticamente. Podés elegirlo manualmente."
@@ -4169,9 +4252,78 @@ def construir_vista_galeria(ctx: dict) -> dict:
             pass
 
     def _set_botones_hab_disabled(disabled: bool) -> None:
+        btn_detectar_hab.disabled = disabled
         btn_aplicar_hab.disabled = disabled
         btn_quitar_hab.disabled = disabled
         btn_elegir_vod_hab.disabled = disabled
+
+    def _detectar_habilidades_clip_click(_e=None) -> None:
+        vp = _video_path_galeria()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        carpeta_p = vp.parent
+        _set_botones_hab_disabled(True)
+        lbl_hab_estado.value = "Analizando escala del HUD y detectando casts/recasts..."
+        lbl_hab_estado.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_det() -> None:
+            err = ""
+            casts_det: list[dict] = []
+            try:
+                import habilidades_hud as _hab_hud
+                ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                meta_h = _leer_json_dict(carpeta_p / "metadata.json")
+                if not isinstance(meta_h, dict):
+                    meta_h = {}
+                vod = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
+                if vod is None:
+                    raise FileNotFoundError("No se encontró el VOD original. Usá «Elegir VOD».")
+                ini_raw = meta_h.get("inicio")
+                fin_raw = meta_h.get("fin")
+                if ini_raw is None or fin_raw is None:
+                    raise ValueError("El clip no tiene rango inicio/fin en metadata.json.")
+                ini_f, fin_f = float(ini_raw), float(fin_raw)
+                if fin_f <= ini_f:
+                    raise ValueError("Rango inicio/fin inválido en metadata.json.")
+                casts_det = _hab_hud.detectar_casts(vod, ini_f, fin_f, ffmpeg_bin=ff, usar_cache=False)
+                _hab_hud.guardar_casts_clip(carpeta_p, casts_det)
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui_det() -> None:
+                _set_botones_hab_disabled(False)
+                if err:
+                    lbl_hab_estado.value = f"Error: {err[:120]}"
+                    lbl_hab_estado.color = RED
+                    mostrar_toast(err[:120], tipo="error", page=page)
+                elif not casts_det:
+                    _poblar_chips_casts_hab([], carpeta_p)
+                    lbl_hab_estado.value = "No se detectaron casts Q/W/E/R en este clip."
+                    lbl_hab_estado.color = MUTED
+                    mostrar_toast("Sin casts detectados.", page=page)
+                else:
+                    _poblar_chips_casts_hab(casts_det, carpeta_p)
+                    n_rec = sum(1 for c in casts_det if str(c.get("tipo") or "") == "recast")
+                    lbl_hab_estado.value = (
+                        f"{len(casts_det)} cast(s) detectados"
+                        + (f" ({n_rec} recast)" if n_rec else "")
+                        + " — destildá errores y tocá «Aplicar habilidades»."
+                    )
+                    lbl_hab_estado.color = GOLD
+                    mostrar_toast(f"{len(casts_det)} casts detectados ✓", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui_det)
+
+        threading.Thread(target=_worker_det, daemon=True).start()
 
     def _aplicar_habilidades_clip_click(_e=None) -> None:
         vp = _video_path_galeria()
@@ -4179,6 +4331,13 @@ def construir_vista_galeria(ctx: dict) -> dict:
             mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
             return
         carpeta_p = vp.parent
+        casts_ui_sel: list[dict] | None = None
+        if _hab_state.get("carpeta") == str(carpeta_p) and _hab_state.get("items"):
+            casts_ui_sel = [c for c, chk in _hab_state["items"] if bool(chk.value)]
+            if not casts_ui_sel:
+                mostrar_toast("No quedó ningún cast tildado para aplicar.", tipo="error", page=page)
+                return
+
         _set_botones_hab_disabled(True)
         lbl_hab_estado.value = "Detectando y aplicando habilidades..."
         lbl_hab_estado.color = GOLD
@@ -4188,28 +4347,33 @@ def construir_vista_galeria(ctx: dict) -> dict:
             err = ""
             n_casts = 0
             aplicado = False
+            casts_cargados: list[dict] = []
             try:
                 import habilidades_hud as _hab_hud
                 time.sleep(0.3)
                 ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
-                casts = _hab_hud.cargar_casts_clip(carpeta_p)
-                if not casts:
-                    meta_h = _leer_json_dict(carpeta_p / "metadata.json")
-                    if not isinstance(meta_h, dict):
-                        meta_h = {}
-                    vod = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
-                    if vod is None:
-                        raise FileNotFoundError("No se encontró el VOD original. Usá «Elegir VOD».")
-                    ini_raw = meta_h.get("inicio")
-                    fin_raw = meta_h.get("fin")
-                    if ini_raw is None or fin_raw is None:
-                        raise ValueError("El clip no tiene rango inicio/fin en metadata.json.")
-                    ini_f, fin_f = float(ini_raw), float(fin_raw)
-                    if fin_f <= ini_f:
-                        raise ValueError("Rango inicio/fin inválido en metadata.json.")
-                    casts = _hab_hud.detectar_casts(vod, ini_f, fin_f, ffmpeg_bin=ff)
-                    if casts:
-                        _hab_hud.guardar_casts_clip(carpeta_p, casts)
+                if casts_ui_sel is not None:
+                    casts = list(casts_ui_sel)
+                else:
+                    casts = _hab_hud.cargar_casts_clip(carpeta_p)
+                    if not casts:
+                        meta_h = _leer_json_dict(carpeta_p / "metadata.json")
+                        if not isinstance(meta_h, dict):
+                            meta_h = {}
+                        vod = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
+                        if vod is None:
+                            raise FileNotFoundError("No se encontró el VOD original. Usá «Elegir VOD».")
+                        ini_raw = meta_h.get("inicio")
+                        fin_raw = meta_h.get("fin")
+                        if ini_raw is None or fin_raw is None:
+                            raise ValueError("El clip no tiene rango inicio/fin en metadata.json.")
+                        ini_f, fin_f = float(ini_raw), float(fin_raw)
+                        if fin_f <= ini_f:
+                            raise ValueError("Rango inicio/fin inválido en metadata.json.")
+                        casts = _hab_hud.detectar_casts(vod, ini_f, fin_f, ffmpeg_bin=ff)
+                        if casts:
+                            _hab_hud.guardar_casts_clip(carpeta_p, casts)
+                casts_cargados = list(casts)
 
                 n_casts = len(casts)
                 if casts:
@@ -4313,6 +4477,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    btn_detectar_hab = boton(
+        "Detectar / Re-detectar",
+        icono=ft.Icons.SEARCH,
+        on_click=_detectar_habilidades_clip_click,
+    )
     btn_aplicar_hab = boton(
         "Aplicar habilidades",
         icono=ft.Icons.AUTO_FIX_HIGH,
@@ -4334,7 +4503,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
     tarjeta_habilidades_corte = tarjeta(
         titulo_seccion("Habilidades del HUD (Q/W/E/R)", ft.Icons.SPORTS_ESPORTS),
         lbl_hab_estado,
-        ft.Row([btn_aplicar_hab, btn_quitar_hab, btn_elegir_vod_hab], spacing=8, wrap=True),
+        hab_casts_lista,
+        ft.Row([btn_detectar_hab, btn_aplicar_hab, btn_quitar_hab, btn_elegir_vod_hab], spacing=8, wrap=True),
         padding=12,
     )
 

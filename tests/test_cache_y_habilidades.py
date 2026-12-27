@@ -492,3 +492,278 @@ def test_habilidades_layout_combo_junto_sin_huecos_y_sin_solape():
     assert max(p["t1"] for p in plan5[:4]) < plan5[4]["t0"]
 
 
+def test_habilidades_secuencia_rapida_sin_delay():
+    assert 0.02 <= habilidades_hud.PRE_LEAD_S <= 0.12
+    assert habilidades_hud.BADGE_S <= 1.0
+    casts = [
+        {"t": 1.0, "tecla": "Q"},
+        {"t": 1.25, "tecla": "W"},
+        {"t": 1.50, "tecla": "E"},
+        {"t": 1.75, "tecla": "R"},
+    ]
+    plan = habilidades_hud.planificar_layout_combo(casts)
+    assert [p["tecla"] for p in plan] == ["Q", "W", "E", "R"]
+    assert all((p["t1"] - p["t0"]) <= habilidades_hud.COMBO_HOLD_MAX_S + 0.01 for p in plan)
+    # Entran y salen en orden secuencial
+    t0s = [p["t0"] for p in plan]
+    t1s = [p["t1"] for p in plan]
+    assert t0s == sorted(t0s) and t0s[0] < t0s[-1]
+    assert t1s == sorted(t1s) and t1s[0] < t1s[-1]
+    # Aparecen antes del frame de cooldown del HUD para sentirse al instante
+    assert plan[0]["t0"] == round(1.0 - habilidades_hud.PRE_LEAD_S, 2)
+
+
+def test_habilidades_autodetecta_escala_hud_universal_y_daltonico():
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    cv2 = habilidades_hud.cv2
+    ref_path = Path(__file__).resolve().parent.parent / "docs" / "assets" / "compare_before.jpg"
+    if not ref_path.is_file():
+        pytest.skip("Frame de referencia compare_before.jpg no encontrado")
+    base = cv2.resize(cv2.imread(str(ref_path)), (1920, 1080))
+    bg = cv2.GaussianBlur(base, (31, 31), 0)
+    hud = base[975:1080, 680:1240]
+
+    for target_k in (1.00, 1.17, 1.34, 1.56):
+        canvas = bg.copy()
+        nw = int(round(hud.shape[1] * target_k))
+        nh = int(round(hud.shape[0] * target_k))
+        hud_r = cv2.resize(hud, (nw, nh))
+        x0 = 960 - int(round((960 - 680) * target_k))
+        y0 = 1080 - nh
+        canvas[y0:1080, x0:x0 + nw] = hud_r
+        score, det_k = habilidades_hud.detectar_escala_hud_en_frame(canvas)
+        assert score >= 120.0
+        assert abs(det_k - target_k) <= 0.03, f"esperaba ~{target_k}, detectó {det_k}"
+        reg, slots = habilidades_hud.construir_region_y_slots_por_escala(det_k)
+        assert set(slots.keys()) == {"Q", "W", "E", "R"}
+        assert reg[2] > 100 and reg[3] > 30
+
+    # Modo daltónico: barra de vida verde -> amarilla
+    canvas_cb = base.copy()
+    hsv_cb = cv2.cvtColor(canvas_cb[1035:1060, 760:950], cv2.COLOR_BGR2HSV)
+    mask_g = (hsv_cb[..., 0] >= 35) & (hsv_cb[..., 0] <= 88) & (hsv_cb[..., 1] >= 65)
+    hsv_cb[mask_g, 0] = 28
+    canvas_cb[1035:1060, 760:950] = cv2.cvtColor(hsv_cb, cv2.COLOR_HSV2BGR)
+    score_cb, k_cb = habilidades_hud.detectar_escala_hud_en_frame(canvas_cb)
+    assert score_cb >= 120.0 and abs(k_cb - 1.0) <= 0.03
+
+
+def test_habilidades_icono_azul_sylas_y_recast_sin_falsos_cd(tmp_path, monkeypatch):
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    cv2 = habilidades_hud.cv2
+    video = tmp_path / "vod.mp4"
+    video.write_bytes(b"v")
+
+    h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
+    ex, ey, ew, eh = habilidades_hud.SLOTS["E"]
+
+    # Construir dos dibujos distintos y brillantes (ambos en gama azul/celeste como E1 y E2 de Sylas)
+    e1_ready = np.full((h, w, 3), 20, dtype=np.uint8)
+    e1_ready[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (210, 175, 50)
+    cv2.rectangle(e1_ready, (ex + 5, ey + 5), (ex + 17, ey + eh - 5), (250, 220, 140), -1)
+
+    e2_ready = np.full((h, w, 3), 20, dtype=np.uint8)
+    e2_ready[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (200, 155, 40)
+    cv2.circle(e2_ready, (ex + ew // 2 + 6, ey + eh // 2), 9, (255, 215, 110), -1)
+    cv2.line(e2_ready, (ex + 5, ey + 5), (ex + ew - 6, ey + eh - 6), (255, 240, 180), 3)
+
+    e_cd = np.full((h, w, 3), 20, dtype=np.uint8)
+    e_cd[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (100, 55, 20)
+
+    e_cd_num = e_cd.copy()
+    cv2.putText(e_cd_num, "8", (ex + 10, ey + 24), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
+
+    # Secuencia a 20 fps (60 frames = 3.0s):
+    # - 0..9: E1 lista
+    # - 10..17: E2 lista (recast en i=10 -> t=0.50s)
+    # - 18..40: E en cooldown (cast en i=18 -> t=0.90s, 0.40s después del recast)
+    # - 25..34: aparece dígito blanco de CD encima (NO debe disparar otro cast)
+    # - 41..59: E1 vuelve a estar lista
+    frames = []
+    for i in range(60):
+        if i < 10:
+            frames.append(e1_ready.copy())
+        elif i < 18:
+            frames.append(e2_ready.copy())
+        elif 25 <= i <= 34:
+            frames.append(e_cd_num.copy())
+        elif i <= 40:
+            frames.append(e_cd.copy())
+        else:
+            frames.append(e1_ready.copy())
+
+    arr = np.stack(frames, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr)
+    casts = habilidades_hud.detectar_casts(
+        video, 0.0, 3.0, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert [c["tecla"] for c in casts] == ["E", "E"]
+    assert [c.get("tipo") for c in casts] == ["recast", "cast"]
+    assert abs(casts[0]["t"] - 0.50) <= 0.10
+    assert abs(casts[1]["t"] - 0.90) <= 0.10
+
+    # Expiración: E1 -> E2 -> vuelve a E1 sin entrar en CD -> solo debe registrar 1 recast (ignora retorno a E1)
+    frames_exp = [
+        e1_ready.copy() if (i < 10 or i >= 22) else e2_ready.copy()
+        for i in range(36)
+    ]
+    arr_exp = np.stack(frames_exp, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr_exp)
+    casts_exp = habilidades_hud.detectar_casts(
+        video, 0.0, 1.8, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert len(casts_exp) == 1
+    assert casts_exp[0]["tecla"] == "E" and casts_exp[0].get("tipo") == "recast"
+
+
+def test_main_no_quema_habilidades_automaticamente():
+    main_src = (Path(__file__).resolve().parent.parent / "src" / "main.py").read_text(encoding="utf-8")
+    assert "aplicar_overlay_habilidades" not in main_src
+
+
+def test_habilidades_reglas_reales_oom_rojo_borde_dorado_y_no_solape(tmp_path, monkeypatch):
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    video = tmp_path / "vod.mp4"
+    video.write_bytes(b"v")
+    h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
+
+    # 1) Q: gota celeste sin mana (H~90, V~185) NO debe disparar recast ni cast
+    qx, qy, qw, qh = habilidades_hud.SLOTS["Q"]
+    q_ready = np.full((h, w, 3), 20, dtype=np.uint8)
+    q_ready[qy + 4:qy + qh - 4, qx + 4:qx + qw - 4] = (40, 120, 210)
+    q_oom = np.full((h, w, 3), 20, dtype=np.uint8)
+    q_oom[qy + 4:qy + qh - 4, qx + 4:qx + qw - 4] = (190, 185, 45)  # celeste HSV H~91, S~194, V~190
+
+    # 2) R: icono rojo natural (tipo Samira R) -> CD azul debe detectarse
+    rx, ry, rw, rh = habilidades_hud.SLOTS["R"]
+    r_red = np.full((h, w, 3), 20, dtype=np.uint8)
+    r_red[ry + 4:ry + rh - 4, rx + 4:rx + rw - 4] = (30, 50, 205)
+    r_cd = np.full((h, w, 3), 20, dtype=np.uint8)
+    r_cd[ry + 4:ry + rh - 4, rx + 4:rx + rw - 4] = (135, 70, 20)
+
+    # 3) E: borde dorado brillante de recast -> CD azul (E1 -> E2)
+    ex, ey, ew, eh = habilidades_hud.SLOTS["E"]
+    e1 = np.full((h, w, 3), 25, dtype=np.uint8)
+    e1[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (140, 120, 110)
+    e2_gold = np.full((h, w, 3), (40, 210, 250), dtype=np.uint8)
+    e2_gold[:, :ex] = 25
+    e2_gold[:, ex + ew:] = 25
+    e2_gold[:ey, :] = 25
+    e2_gold[ey + eh:, :] = 25
+    e2_gold[ey + 5:ey + eh - 5, ex + 5:ex + ew - 5] = (120, 180, 230)
+    e_cd = np.full((h, w, 3), 20, dtype=np.uint8)
+    e_cd[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (135, 70, 20)
+
+    frames = []
+    for i in range(45):
+        fr = np.full((h, w, 3), 20, dtype=np.uint8)
+        # Q pasa a celeste sin mana en i=12
+        src_q = q_ready if i < 12 else q_oom
+        fr[qy:qy + qh, qx:qx + qw] = src_q[qy:qy + qh, qx:qx + qw]
+        # R roja natural pasa a CD en i=10
+        src_r = r_red if i < 10 else r_cd
+        fr[ry:ry + rh, rx:rx + rw] = src_r[ry:ry + rh, rx:rx + rw]
+        # E1 -> E2 (borde dorado) en i=14 -> E CD en i=24
+        if i < 14:
+            src_e = e1
+        elif i < 24:
+            src_e = e2_gold
+        else:
+            src_e = e_cd
+        fr[ey:ey + eh, ex:ex + ew] = src_e[ey:ey + eh, ex:ex + ew]
+        frames.append(fr)
+
+    arr = np.stack(frames, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr)
+    casts = habilidades_hud.detectar_casts(
+        video, 0.0, 2.25, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert [(c["tecla"], c.get("tipo")) for c in casts] == [
+        ("R", "cast"),
+        ("E", "recast"),
+        ("E", "cast"),
+    ]
+    assert all(c["tecla"] != "Q" for c in casts)
+
+    # 4) Cero solapamiento entre grupos consecutivos incluso con 5 casts muy apretados
+    casts_apretados = [
+        {"t": 1.0, "tecla": "Q"},
+        {"t": 1.15, "tecla": "W"},
+        {"t": 1.30, "tecla": "E"},
+        {"t": 1.45, "tecla": "R"},
+        {"t": 1.60, "tecla": "Q"},
+    ]
+    plan = habilidades_hud.planificar_layout_combo(casts_apretados)
+    for a in plan:
+        for b in plan:
+            if a["t0"] < b["t0"] and a["x"] == b["x"]:
+                assert a["t1"] < b["t0"], f"Solape en x={a['x']}: {a} vs {b}"
+
+
+def test_habilidades_recast_con_vuelo_proyectil_akali_e1(tmp_path, monkeypatch):
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    video = tmp_path / "vod.mp4"
+    video.write_bytes(b"v")
+    h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
+    ex, ey, ew, eh = habilidades_hud.SLOTS["E"]
+
+    # E1 lista (brillante, sin borde dorado)
+    e1 = np.full((h, w, 3), 25, dtype=np.uint8)
+    e1[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (80, 120, 95)
+
+    # 1 frame de flash azul al lanzar (i=10)
+    e_flash = np.full((h, w, 3), 25, dtype=np.uint8)
+    e_flash[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (140, 75, 25)
+
+    # 4 frames oscuros/bloqueados mientras vuela el proyectil (i=11..14, V~45, b_cd=0)
+    e_flight = np.full((h, w, 3), 25, dtype=np.uint8)
+    e_flight[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (45, 42, 40)
+
+    # Impacta en i=15 -> borde dorado brillante encendido (recast E2 disponible)
+    e2_gold = np.full((h, w, 3), (40, 200, 245), dtype=np.uint8)
+    e2_gold[:, :ex] = 25
+    e2_gold[:, ex + ew:] = 25
+    e2_gold[:ey, :] = 25
+    e2_gold[ey + eh:, :] = 25
+    e2_gold[ey + 5:ey + eh - 5, ex + 5:ex + ew - 5] = (90, 115, 70)
+
+    # E2 lanzada -> entra en cooldown azul sólido en i=28
+    e_cd = np.full((h, w, 3), 20, dtype=np.uint8)
+    e_cd[ey + 4:ey + eh - 4, ex + 4:ex + ew - 4] = (140, 70, 20)
+
+    frames = []
+    for i in range(40):
+        if i < 10:
+            src = e1
+        elif i == 10:
+            src = e_flash
+        elif i < 15:
+            src = e_flight
+        elif i < 28:
+            src = e2_gold
+        else:
+            src = e_cd
+        frames.append(src.copy())
+
+    arr = np.stack(frames, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr)
+    casts = habilidades_hud.detectar_casts(
+        video, 0.0, 2.0, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert [(c["tecla"], c.get("tipo")) for c in casts] == [
+        ("E", "recast"),
+        ("E", "cast"),
+    ]
+    # Debe retroceder al instante del lanzamiento (i=10 -> 0.50s), NO al impacto (0.75s)
+    assert abs(casts[0]["t"] - 0.50) <= 0.05
+    assert abs(casts[1]["t"] - 1.40) <= 0.05
+
+
+
+
+
+

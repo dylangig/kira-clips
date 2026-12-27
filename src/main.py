@@ -2040,36 +2040,6 @@ def procesar_vod(entry: dict) -> list:
             except Exception as e_ov:
                 print(f"⚠️ Aviso aplicando overlay PNG en '{titulo_clip}': {e_ov}")
 
-            try:
-                import habilidades_hud as _hab_hud
-                _cfg_hab = _cfg_tope if isinstance(_cfg_tope, dict) else {}
-                _es_perfil_lol = True
-                try:
-                    import perfiles_juego as _pj_hab
-                    _es_perfil_lol = _pj_hab.obtener_perfil_juego(_cfg_hab).get("id", "lol") == "lol"
-                except Exception:
-                    _es_perfil_lol = True
-                if _es_perfil_lol and _hab_hud.activo(_cfg_hab) and output_path.exists() and output_path.stat().st_size > 1024:
-                    _ffm_hab = str(FFMPEG_PATH or "ffmpeg")
-                    try:
-                        _enc_hab = _detectar_encoder_video(_ffm_hab)
-                    except Exception:
-                        _enc_hab = "libx264"
-                    _args_hab = list(getattr(render_graficos, "_ENCODER_ARGS_MAP", {}).get(_enc_hab, []))
-                    _res_hab = _hab_hud.aplicar_overlay_habilidades(
-                        output_path, video_path, float(corte_final['inicio']), float(corte_final['fin']),
-                        ffmpeg_bin=_ffm_hab, enc_args=_args_hab or None, config=_cfg_hab,
-                    )
-                    if int(_res_hab.get("casts", 0) or 0) > 0:
-                        corte_final["habilidades_casts"] = int(_res_hab["casts"])
-                    if _res_hab.get("aplicado"):
-                        corte_final["habilidades_aplicadas"] = True
-                    print(f"🎮 Overlay de habilidades: {_res_hab.get('casts', 0)} casts detectados"
-                          f"{' (aplicado)' if _res_hab.get('aplicado') else ''}"
-                          f"{' | ' + str(_res_hab['error']) if _res_hab.get('error') else ''}")
-            except Exception as e_hab:
-                print(f"⚠️ Aviso en overlay de habilidades de '{titulo_clip}': {e_hab}")
-
             corte_final["vod_origen"] = str(video_path)
             ruta_metadata = guardar_metadatos(output_path.parent, titulo_clip, razon_clip, corte=corte_final)
             try:

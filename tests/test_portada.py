@@ -153,3 +153,70 @@ def test_tiktok_init_payload_y_youtube_espera_procesamiento(tmp_path, monkeypatc
     out = capsys.readouterr().out
     assert "HTTP 400" in out
     assert "[YouTube] Portada aplicada correctamente" in out
+
+
+def test_rectangulo_camara_en_salida_y_portada_sin_desfase(tmp_path, monkeypatch):
+    import subprocess
+    import render_graficos as rg
+    from PIL import ImageDraw
+
+    # 1) camara_ancho_salida=1080 -> ancho completo
+    lay_full = rg.obtener_layout_activo({
+        "layout_preset": "Clásico LoL v2 (Gameplay 69%)",
+        "camara_ancho_salida": 1080,
+    })
+    assert rg._rectangulo_camara_en_salida(lay_full) == (0, 0, 1080, lay_full["upper_h"])
+
+    # 2) camara_ancho_salida=680 con upper_h=UPPER_H (640) -> x=200..880, y=24
+    lay_640 = rg.obtener_layout_activo({
+        "layout_preset": "SoloBoom (Cámara + KDA + Gameplay)",
+        "camara_ancho_salida": 680,
+    })
+    cx0, cy0, cx1, cy1 = rg._rectangulo_camara_en_salida(lay_640)
+    assert (cx0, cy0, cx1) == (200, 24, 880)
+    assert 24 < cy1 <= lay_640["upper_h"]
+
+    # 3) Preset personalizado con cámara 4:3 y camara_ancho_salida=900
+    lay_custom = rg.obtener_layout_activo({
+        "layout_preset": "Personalizado",
+        "camara_ancho_salida": 900,
+        "camara_alto_bloque": 590,
+        "mostrar_kda": True,
+        "kda_posicion": "debajo_camara",
+        "camara": {"x": 10, "y": 10, "w": 400, "h": 300},
+    })
+    cx0, cy0, cx1, cy1 = rg._rectangulo_camara_en_salida(lay_custom)
+    assert abs((cx0 + cx1) - 1080) <= 1
+    assert 12 <= cy0 < cy1 <= lay_custom["upper_h"]
+    assert abs(((cx1 - cx0) / (cy1 - cy0)) - (400 / 300)) < 0.02
+
+    # 4) generar_portada_png usa exactamente ese rectángulo y lo centra en zona segura 3:4
+    cfg_test = {
+        "layout_preset": "Clásico LoL v2 (Gameplay 69%)",
+        "camara_ancho_salida": 1080,
+        "portada_zona_segura_3_4": True,
+    }
+    lay_t = rg.obtener_layout_activo(cfg_test)
+    up_h = lay_t["upper_h"]
+    frame = Image.new("RGB", (1080, 1920), (15, 15, 15))
+    d = ImageDraw.Draw(frame)
+    # Cámara ocupa (0, 0, 1080, up_h): pintarla de verde brillante puro y gameplay de azul
+    d.rectangle([0, 0, 1080, up_h], fill=(20, 210, 60))
+    d.rectangle([0, up_h, 1080, 1920], fill=(20, 60, 220))
+    video_dummy = tmp_path / "video.mp4"
+    video_dummy.write_bytes(b"mp4")
+    salida_png = tmp_path / "portada.png"
+
+    def fake_run(cmd, *a, **k):
+        frame.save(Path(cmd[-1]), format="PNG")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(rg.subprocess, "run", fake_run)
+    monkeypatch.setattr(rg, "obtener_duracion_video", lambda *a, **k: 10.0)
+    res = rg.generar_portada_png(video_dummy, "TEST PORTADA", salida_png=salida_png, config=cfg_test)
+    assert res is not None and salida_png.is_file()
+    with Image.open(salida_png) as out_im:
+        assert out_im.size == (1080, 1920)
+        # Centro del recuadro de cámara en zona segura 3:4 (arranca en y=252) debe ser el verde puro de la cámara
+        r, g, b = out_im.getpixel((540, 400))[:3]
+        assert g > 180 and r < 60 and b < 90

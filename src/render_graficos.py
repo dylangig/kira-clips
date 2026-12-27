@@ -1987,6 +1987,54 @@ def _seleccionar_seeks_portada(
     return tuple(f"{t:.2f}" for t in elegidos[:8])
 
 
+def _rectangulo_camara_en_salida(layout: dict) -> tuple[int, int, int, int]:
+    """Devuelve ``(x0, y0, x1, y1)`` exacto donde ``generar_filter_complex`` ubicó la cámara en 1080x1920."""
+    lay = layout if isinstance(layout, dict) else {}
+    upper_h = max(1, min(OUTPUT_H, int(lay.get("upper_h", UPPER_H) or UPPER_H)))
+    cam_out_w_raw = lay.get("camara_ancho_salida")
+    try:
+        cam_out_w = 680 if cam_out_w_raw is None else max(540, min(1080, int(round(float(cam_out_w_raw)))))
+    except (TypeError, ValueError):
+        cam_out_w = 680
+
+    cam_d = lay.get("camara") if isinstance(lay.get("camara"), dict) else {}
+    try:
+        src_w = max(1.0, float(cam_d.get("w") or cam_d.get("ancho") or CAM_W))
+    except (TypeError, ValueError):
+        src_w = float(CAM_W)
+    try:
+        src_h = max(1.0, float(cam_d.get("h") or cam_d.get("alto") or CAM_H))
+    except (TypeError, ValueError):
+        src_h = float(CAM_H)
+
+    mostrar_kda = bool(lay.get("mostrar_kda", True))
+    kda_pos = str(lay.get("kda_posicion") or "debajo_camara").strip().lower()
+    kda_en_upper = bool(mostrar_kda and kda_pos not in ("en_corte", "abajo_corte"))
+
+    if cam_out_w >= 1060:
+        x0, y0, x1, y1 = 0, 0, OUTPUT_W, upper_h
+    elif cam_out_w == 680 and upper_h == int(UPPER_H):
+        w_c = 680
+        h_c = max(1, int(round(680.0 * src_h / src_w)))
+        x0, y0 = 200, 24
+        x1, y1 = x0 + w_c, y0 + h_c
+    else:
+        cam_max_h = max(120, upper_h - (84 if kda_en_upper else 24))
+        y_off = 64 if kda_en_upper else 0
+        escala = min(cam_out_w / src_w, cam_max_h / src_h)
+        w_c = max(1, int(round(src_w * escala)))
+        h_c = max(1, int(round(src_h * escala)))
+        x0 = (OUTPUT_W - w_c) // 2
+        y0 = max(12, (upper_h - h_c - y_off) // 2)
+        x1, y1 = x0 + w_c, y0 + h_c
+
+    x0 = max(0, min(OUTPUT_W - 3, int(x0)))
+    y0 = max(0, min(max(0, upper_h - 3), int(y0)))
+    x1 = max(x0 + 3, min(OUTPUT_W, int(x1)))
+    y1 = max(y0 + 3, min(upper_h, int(y1)))
+    return (x0, y0, x1, y1)
+
+
 def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, config=None, log=True, **kw):
     """Genera el PNG 1080x1920 completo de portada (frame vertical + tarjeta de gancho 9:16)."""
     try:
@@ -2173,12 +2221,15 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
                 oscuro = Image.new("RGBA", (w_canvas, h_canvas), (8, 12, 20, 110))
                 lienzo = Image.alpha_composite(bg_blur, oscuro)
 
-                # 1) Bloque de cámara extraído del tercio superior del frame (x=200..880, y=24..424)
-                cam_top_src = 24
-                cam_bot_src = min(upper_h_port, 424)
-                cam_crop_img = base_rgba.crop((200, cam_top_src, 880, cam_bot_src))
-                cam_dst_w, cam_dst_h = 720, 420
-                cam_resized = _IOps.fit(cam_crop_img.convert("RGB"), (cam_dst_w, cam_dst_h), method=Image.LANCZOS).convert("RGBA")
+                # 1) Bloque de cámara extraído del rectángulo exacto que renderizó generar_filter_complex
+                cx0, cy0, cx1, cy1 = _rectangulo_camara_en_salida(lay_port)
+                cam_crop_img = base_rgba.crop((cx0, cy0, cx1, cy1))
+                cw_src = max(1, cam_crop_img.width)
+                ch_src = max(1, cam_crop_img.height)
+                escala_dst = min(840.0 / float(cw_src), 420.0 / float(ch_src))
+                cam_dst_w = max(120, int(round(cw_src * escala_dst)))
+                cam_dst_h = max(120, int(round(ch_src * escala_dst)))
+                cam_resized = cam_crop_img.convert("RGB").resize((cam_dst_w, cam_dst_h), Image.LANCZOS).convert("RGBA")
                 cam_x_dst = (w_canvas - cam_dst_w) // 2
                 cam_y_dst = 252  # Arranca debajo de y=240 -> 100% visible en grilla 3:4 de TikTok
 

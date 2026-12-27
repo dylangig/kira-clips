@@ -1327,9 +1327,38 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
                         nuevos_moms.append(rel_m)
                 data["momentos_rel"] = nuevos_moms
                 actualizado = True
+            if data.get("inicio") is not None and data.get("fin") is not None:
+                try:
+                    old_ini = float(data["inicio"])
+                    old_fin = float(data["fin"])
+                    if "inicio_orig" not in data:
+                        data["inicio_orig"] = old_ini
+                    if "fin_orig" not in data:
+                        data["fin_orig"] = old_fin
+                    new_ini = round(old_ini + inicio, 3)
+                    new_fin = round(old_ini + fin, 3)
+                    if new_fin > new_ini and new_fin <= old_fin + 1.5:
+                        data["inicio"] = new_ini
+                        data["fin"] = new_fin
+                        actualizado = True
+                except (TypeError, ValueError):
+                    pass
+            if data.get("habilidades_aplicadas"):
+                data["habilidades_aplicadas"] = False
+                actualizado = True
             if actualizado:
                 json_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception:
+            pass
+
+    for _stale_hab in (
+        video_path.with_name(video_path.stem + ".pre_hab.mp4"),
+        carpeta / "habilidades_casts.json",
+    ):
+        try:
+            if _stale_hab.is_file():
+                _stale_hab.unlink(missing_ok=True)
+        except OSError:
             pass
 
     return video_path
@@ -2467,6 +2496,195 @@ class ControladorDiagramaEncuadre:
     end_drag = finalizar_arrastre
 
 
+def _aplicar_propiedades_barra_tareas_windows(
+    titulo_ventana: str,
+    icono_path: Path | None,
+    app_id: str = "dylangig.KiraClips.App",
+) -> None:
+    """Fija AppUserModelID, ícono y comando de relanzamiento en el HWND real de flet.exe (Windows)."""
+    if os.name != "nt" or os.environ.get("PYTEST_CURRENT_TEST"):
+        return
+
+    def _worker() -> None:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            user32 = ctypes.windll.user32
+            shell32 = ctypes.windll.shell32
+            ole32 = ctypes.windll.ole32
+
+            class GUID(ctypes.Structure):
+                _fields_ = [
+                    ("Data1", wintypes.DWORD),
+                    ("Data2", wintypes.WORD),
+                    ("Data3", wintypes.WORD),
+                    ("Data4", ctypes.c_ubyte * 8),
+                ]
+
+            class PROPERTYKEY(ctypes.Structure):
+                _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+            class PROPVARIANT(ctypes.Structure):
+                _fields_ = [
+                    ("vt", wintypes.WORD),
+                    ("wReserved1", wintypes.WORD),
+                    ("wReserved2", wintypes.WORD),
+                    ("wReserved3", wintypes.WORD),
+                    ("pwszVal", ctypes.c_void_p),
+                    ("pad", ctypes.c_void_p),
+                ]
+
+            def _make_guid(s: str) -> GUID:
+                import uuid as _uuid
+                u = _uuid.UUID(s)
+                b = u.bytes_le
+                return GUID.from_buffer_copy(b)
+
+            def _pids_familia() -> set[int]:
+                pids = {os.getpid()}
+                try:
+                    import psutil
+                    proc = psutil.Process(os.getpid())
+                    for ch in proc.children(recursive=True):
+                        pids.add(int(ch.pid))
+                except Exception:
+                    pass
+                return pids
+
+            hwnd_encontrado = 0
+            enum_proto = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+            for _ in range(40):
+                pids_ok = _pids_familia()
+                candidatos: list[int] = []
+
+                def _cb(hwnd, _lparam):
+                    try:
+                        if not user32.IsWindowVisible(hwnd):
+                            return True
+                        length = user32.GetWindowTextLengthW(hwnd)
+                        if length <= 0:
+                            return True
+                        buf = ctypes.create_unicode_buffer(length + 1)
+                        user32.GetWindowTextW(hwnd, buf, length + 1)
+                        if buf.value != titulo_ventana:
+                            return True
+                        pid_win = wintypes.DWORD(0)
+                        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid_win))
+                        if len(pids_ok) <= 1 or int(pid_win.value) in pids_ok:
+                            candidatos.append(int(hwnd))
+                    except Exception:
+                        pass
+                    return True
+
+                user32.EnumWindows(enum_proto(_cb), 0)
+                if candidatos:
+                    hwnd_encontrado = candidatos[0]
+                    break
+                time.sleep(0.25)
+
+            if not hwnd_encontrado:
+                return
+
+            # 1) Aplicar íconos chico y grande en el HWND real de la ventana
+            if icono_path is not None and icono_path.is_file():
+                IMAGE_ICON = 1
+                LR_LOADFROMFILE = 0x0010
+                WM_SETICON = 0x0080
+                user32.LoadImageW.restype = wintypes.HANDLE
+                user32.LoadImageW.argtypes = [
+                    wintypes.HINSTANCE,
+                    wintypes.LPCWSTR,
+                    wintypes.UINT,
+                    ctypes.c_int,
+                    ctypes.c_int,
+                    wintypes.UINT,
+                ]
+                for idx_sz, sz in ((0, 16), (1, 32)):
+                    hico = user32.LoadImageW(None, str(icono_path), IMAGE_ICON, sz, sz, LR_LOADFROMFILE)
+                    if hico:
+                        user32.SendMessageW(hwnd_encontrado, WM_SETICON, idx_sz, hico)
+
+            # 2) Configurar PKEY_AppUserModel_* via IPropertyStore para que al anclar conserve ícono y relaunch
+            COINIT_APARTMENTTHREADED = 0x2
+            VT_LPWSTR = 31
+            hr_co = ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED)
+            store = ctypes.c_void_p()
+            try:
+                iid_store = _make_guid("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")
+                fmtid_aumid = _make_guid("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+                shell32.SHGetPropertyStoreForWindow.argtypes = [
+                    wintypes.HWND,
+                    ctypes.POINTER(GUID),
+                    ctypes.POINTER(ctypes.c_void_p),
+                ]
+                shell32.SHGetPropertyStoreForWindow.restype = ctypes.c_long
+                hr = shell32.SHGetPropertyStoreForWindow(
+                    hwnd_encontrado,
+                    ctypes.byref(iid_store),
+                    ctypes.byref(store),
+                )
+                if hr != 0 or not store.value:
+                    return
+
+                vtable = ctypes.cast(store.value, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+                set_value_fn = ctypes.WINFUNCTYPE(
+                    ctypes.c_long,
+                    ctypes.c_void_p,
+                    ctypes.POINTER(PROPERTYKEY),
+                    ctypes.POINTER(PROPVARIANT),
+                )(vtable[6])
+                commit_fn = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtable[7])
+                release_fn = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtable[2])
+
+                ole32.CoTaskMemAlloc.argtypes = [ctypes.c_size_t]
+                ole32.CoTaskMemAlloc.restype = ctypes.c_void_p
+                ole32.PropVariantClear.argtypes = [ctypes.POINTER(PROPVARIANT)]
+                ole32.PropVariantClear.restype = ctypes.c_long
+
+                if getattr(sys, "frozen", False):
+                    relaunch_cmd = f'"{sys.executable}"'
+                    relaunch_ico = f"{sys.executable},0"
+                else:
+                    relaunch_cmd = f'"{sys.executable}" "{Path(__file__).resolve()}"'
+                    relaunch_ico = f"{icono_path},0" if (icono_path is not None and icono_path.is_file()) else f"{sys.executable},0"
+
+                props = (
+                    (5, app_id),            # PKEY_AppUserModel_ID
+                    (2, relaunch_cmd),      # PKEY_AppUserModel_RelaunchCommand
+                    (4, titulo_ventana),    # PKEY_AppUserModel_RelaunchDisplayNameResource
+                    (3, relaunch_ico),      # PKEY_AppUserModel_RelaunchIconResource
+                )
+                try:
+                    for pid_prop, valor_str in props:
+                        if not valor_str:
+                            continue
+                        raw_w = (str(valor_str) + "\0").encode("utf-16-le")
+                        mem = ole32.CoTaskMemAlloc(len(raw_w))
+                        if not mem:
+                            continue
+                        ctypes.memmove(mem, raw_w, len(raw_w))
+                        pv = PROPVARIANT()
+                        pv.vt = VT_LPWSTR
+                        pv.pwszVal = mem
+                        pk = PROPERTYKEY(fmtid_aumid, pid_prop)
+                        try:
+                            set_value_fn(store.value, ctypes.byref(pk), ctypes.byref(pv))
+                        finally:
+                            ole32.PropVariantClear(ctypes.byref(pv))
+                    commit_fn(store.value)
+                finally:
+                    release_fn(store.value)
+            finally:
+                if hr_co >= 0:
+                    ole32.CoUninitialize()
+        except Exception:
+            pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def main(page: ft.Page) -> None:
     try:
         _asegurar_streams_gui()
@@ -2479,6 +2697,7 @@ def main(page: ft.Page) -> None:
         if os.name == "nt":
             import ctypes as _ctypes
             _ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dylangig.KiraClips.App")
+        _ico_elegido: Path | None = None
         for _cand_ico in (
             Path(__file__).resolve().parent.parent / "assets" / "icono.ico",
             Path(__file__).resolve().parent / "assets" / "icono.ico",
@@ -2486,7 +2705,9 @@ def main(page: ft.Page) -> None:
         ):
             if _cand_ico.is_file():
                 page.window.icon = str(_cand_ico)
+                _ico_elegido = _cand_ico
                 break
+        _aplicar_propiedades_barra_tareas_windows(page.title, _ico_elegido)
     except Exception:
         pass
     page.theme_mode = ft.ThemeMode.DARK

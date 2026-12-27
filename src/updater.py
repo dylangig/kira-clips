@@ -16,11 +16,22 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.9"
+APP_VERSION = "4.7.0"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.0": (
+        "Videos Largos mejorados, paleta completa, spells universales con recast y puntaje en Galería",
+        [
+            "Paleta de colores completa (grilla, sliders HSV y #HEX) en miniaturas de Videos Largos y en Configuración → Estilo de textos.",
+            "Al subir una de las 3 miniaturas recomendadas (A/B/C) al creador de arriba ahora se ve en vivo 1:1 manteniendo su foto de reacción, ítems, duelo y estilo.",
+            "Contexto por corte y popup interactivo en Videos Largos: reproductor con salto exacto, velocidad 1.0x–2.0x y 6 capturas clicables.",
+            "SRT de Videos Largos separado en Videos_Largos/<VOD>/srt/partidas.srt (ya no se mezcla con el SRT de Clips).",
+            "Habilidades Q/W/E/R con auto-detección universal de escala del HUD (0 % a 100 %), soporte de recasts (Sylas E1→E2, Akali E1→E2 y W) y revisión tildable clip por clip en Galería (ya no se queman solas).",
+            "Puntaje (★) visible al lado de cada clip en Galería, ícono conservado al anclar en la barra de tareas de Windows y cámara sin desfase en portadas 9:16.",
+        ],
+    ),
     "4.6.9": (
         "Barra de progreso animada corregida y mejoras visuales en Publicador y Galería",
         [
@@ -109,6 +120,45 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.7.0": {
+        "fecha": "27 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Paleta de colores completa en Videos Largos y Clips.",
+                "Elegí cualquier color con grilla amplia, sliders HSV y código #HEX editable tanto en miniaturas de Videos Largos como en Configuración → Estilo de textos.",
+            ),
+            (
+                "Edición 1:1 en vivo de las 3 miniaturas recomendadas (A/B/C).",
+                "Al subir una tarjeta al creador de arriba se conserva su foto de reacción, ítems, duelo y estilo, y la vista previa refleja exactamente cómo va a quedar.",
+            ),
+            (
+                "Contexto por corte y popup interactivo en Videos Largos.",
+                "Cada corte muestra el evento previo/siguiente y extracto de voz; al abrirlo tenés reproductor con salto exacto, velocidad 1.0x–2.0x y 6 capturas clicables.",
+            ),
+            (
+                "Puntaje (★) visible en cada clip de Galería.",
+                "Ahora ves el score de cada clip al lado de su estado, con color por rango y detalle de Visión / base en el tooltip.",
+            ),
+            (
+                "Habilidades Q/W/E/R universales (HUD 0 %–100 %), recasts y revisión por clip.",
+                "Auto-detección de escala del HUD (incluido modo daltónico), detección de recasts (Sylas E1→E2, Akali E1→E2 y velo W), timing ajustado y lista tildable en Galería sin quemado automático.",
+            ),
+        ],
+        "corregido": [
+            (
+                "SRT de Videos Largos separado del de Clips.",
+                "Los SRT de partidas completas ahora se guardan y leen en Videos_Largos/<VOD>/srt/partidas.srt sin mezclarse con .ventanas/ de Clips.",
+            ),
+            (
+                "Ícono conservado al anclar Kira Clips en la barra de tareas.",
+                "Se aplican propiedades de ventana y relanzamiento (AppUserModelID e ícono) sobre el HWND real de Windows.",
+            ),
+            (
+                "Cámara sin desfase en portadas 9:16 (Publicador y perfil de TikTok).",
+                "La zona segura 3:4 ahora recorta el rectángulo exacto de cámara del layout activo preservando su proporción.",
+            ),
+        ],
+    },
     "4.6.9": {
         "fecha": "26 de diciembre de 2026",
         "nuevas": [],

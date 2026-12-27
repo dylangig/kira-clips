@@ -769,10 +769,11 @@ def _srt_ventana_valido(path: Path) -> bool:
 
 
 def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], campeones_prompt: list[str] | None = None,
-                         progress_callback=None) -> Path | None:
-    """Transcribe SOLO las ventanas de los clips (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
+                         progress_callback=None, carpeta_salida: Path | None = None,
+                         nombre_salida: str = "ventanas.srt") -> Path | None:
+    """Transcribe SOLO las ventanas indicadas (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
     Usa whisper.cpp si está disponible y cae automáticamente a faster-whisper ('small' en CPU) si no lo está.
-    Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
+    Por defecto se guarda en <vod>.ventanas/ventanas.srt; permite pasar carpeta_salida/nombre_salida para aislar flujos."""
     if not ventanas:
         return None
     prompt_cpp, prompt_fw = _resolver_prompts_whisper_perfil(campeones_prompt)
@@ -809,8 +810,8 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
             print("ℹ️ whisper.cpp y faster-whisper no están disponibles: los clips saldrán sin diálogo para los títulos.")
             return None
 
-    carpeta = video_path.with_suffix(".ventanas")
-    carpeta.mkdir(exist_ok=True)
+    carpeta = Path(carpeta_salida) if carpeta_salida is not None else video_path.with_suffix(".ventanas")
+    carpeta.mkdir(parents=True, exist_ok=True)
     limpiar_temporales_ventanas(carpeta)
     partes: list[tuple[Path, float]] = []
     total_v = len(ventanas)
@@ -1051,7 +1052,8 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
         print("@@PROGRESS etapa=whisper estado=fin", flush=True)
     if not partes:
         return None
-    destino = carpeta / "ventanas.srt"
+    nombre_ok = str(nombre_salida or "ventanas.srt").strip() or "ventanas.srt"
+    destino = carpeta / nombre_ok
     _fusionar_srt_partes(partes, destino)
     depurar_repeticiones_srt(destino)
     return destino

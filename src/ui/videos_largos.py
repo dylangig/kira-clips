@@ -30,6 +30,7 @@ from gameplay_largo import (
     cargar_plan_cortes,
     detectar_partidas_vod,
     evaluar_tramo_dudoso_ia,
+    extraer_tira_frames_tramo,
     generar_capitulos_youtube,
     generar_plan_cortes,
     guardar_plan_cortes,
@@ -47,6 +48,7 @@ from generador_miniatura_yt import (
     listar_reacciones_favoritas,
     listar_skins_campeon,
     renderizar_miniatura_yt,
+    renderizar_preview_variante_dinamica,
     sugerir_textos_pack_dinamico,
 )
 from subir_video_largo import (
@@ -67,6 +69,7 @@ from ui.tema import (
     SURFACE_ALT,
     TEXT,
     abrir_dialogo,
+    abrir_selector_color_completo,
     badge_estado,
     boton,
     cerrar_dialogo,
@@ -401,11 +404,17 @@ def _parsear_srt_texto(contenido: str) -> list[dict]:
     return segmentos
 
 
+def _carpeta_srt_videos_largos(vod_path: Path, base_dir: Path) -> Path:
+    """Carpeta aislada para SRTs de Videos Largos (separada de <vod>.ventanas de Clips)."""
+    return Path(base_dir) / "Videos_Largos" / _nombre_vod_salida(vod_path) / "srt"
+
+
 def _cargar_segmentos_srt_vod(vod_path: Path, base_dir: Path) -> list[dict]:
-    ventanas_dir = vod_path.with_suffix(".ventanas")
+    """Carga el SRT propio de Videos Largos o un SRT completo del VOD (ignora .ventanas de Clips)."""
+    srt_vl_dir = _carpeta_srt_videos_largos(vod_path, base_dir)
     candidatos = [
+        srt_vl_dir / "partidas.srt",
         vod_path.with_suffix(".srt"),
-        ventanas_dir / "ventanas.srt",
         vod_path.parent / "subtitulos.srt",
         vod_path.parent / "transcripcion.srt",
         vod_path.parent / "audio.srt",
@@ -419,16 +428,80 @@ def _cargar_segmentos_srt_vod(vod_path: Path, base_dir: Path) -> list[dict]:
                     return segs
             except OSError:
                 continue
-    if ventanas_dir.is_dir():
-        segs_vent: list[dict] = []
-        for cand_v in sorted(ventanas_dir.glob("v_*.srt")):
+    if srt_vl_dir.is_dir():
+        segs_vl: list[dict] = []
+        for cand_v in sorted(srt_vl_dir.glob("v_*.srt")):
             try:
-                segs_vent.extend(_parsear_srt_texto(cand_v.read_text(encoding="utf-8", errors="replace")))
+                segs_vl.extend(_parsear_srt_texto(cand_v.read_text(encoding="utf-8", errors="replace")))
             except OSError:
                 continue
-        if segs_vent:
-            return sorted(segs_vent, key=lambda s: float(s.get("inicio", 0.0)))
+        if segs_vl:
+            return sorted(segs_vl, key=lambda s: float(s.get("inicio", 0.0)))
     return []
+
+
+_NOMBRES_EVENTOS_ES = {
+    "ChampionKill": "Kill",
+    "Multikill": "Multikill",
+    "Ace": "Ace",
+    "DragonKill": "Dragón",
+    "BaronKill": "Barón",
+    "HeraldKill": "Heraldo",
+    "AtakhanKill": "Atakhan",
+    "TurretKilled": "Torre",
+    "InhibKilled": "Inhibidor",
+    "FirstBlood": "First Blood",
+    "FirstBrick": "Primera torre",
+    "GameEnd": "Fin",
+}
+
+
+def _resumen_contexto_corte(
+    c_ini: float,
+    c_fin: float,
+    ini_vod_s: float,
+    eventos_partida: list[dict],
+    segmentos_srt: list[dict],
+) -> str:
+    """Arma un resumen de 1 línea con el contexto del juego para una fila de corte (sin IA)."""
+    partes: list[str] = []
+    ev_prev = None
+    ev_next = None
+    for ev in eventos_partida or []:
+        try:
+            t_ev = float(ev.get("vod_s"))
+        except (TypeError, ValueError):
+            continue
+        nom = _NOMBRES_EVENTOS_ES.get(str(ev.get("EventName") or "").strip(), "")
+        if not nom:
+            continue
+        if t_ev <= c_ini + 1.0:
+            if ev_prev is None or t_ev > ev_prev[0]:
+                ev_prev = (t_ev, nom)
+        elif t_ev >= c_fin - 1.0:
+            if ev_next is None or t_ev < ev_next[0]:
+                ev_next = (t_ev, nom)
+
+    if ev_prev is not None:
+        partes.append(f"Antes: {ev_prev[1]} {_fmt_mmss(max(0.0, ev_prev[0] - ini_vod_s))}")
+    if ev_next is not None:
+        partes.append(f"Después: {ev_next[1]} {_fmt_mmss(max(0.0, ev_next[0] - ini_vod_s))}")
+
+    frase_en_corte = ""
+    for seg in segmentos_srt or []:
+        try:
+            s_ini = float(seg.get("inicio", -1.0))
+            s_fin = float(seg.get("fin", s_ini))
+        except (TypeError, ValueError):
+            continue
+        if s_fin >= c_ini and s_ini <= c_fin:
+            txt_s = re.sub(r"\s+", " ", str(seg.get("texto") or "")).strip()
+            if txt_s:
+                frase_en_corte = txt_s[:52] + ("…" if len(txt_s) > 52 else "")
+                break
+    if frase_en_corte:
+        partes.append(f"Voz: “{frase_en_corte}”")
+    return " · ".join(partes)
 
 
 def _complemento_cortes(
@@ -1264,14 +1337,29 @@ def _construir_panel_miniatura_partida(
         **_estilo_dd,
     )
 
-    # Paleta visual de circulos clicables para Color 1 y Color 2 (mas simple que 2 dropdowns de texto)
+    # Paleta visual de circulos clicables para Color 1 y Color 2 + acceso a paleta completa
     swatches_color: dict[str, dict[str, ft.Container]] = {"color_texto": {}, "color_texto2": {}}
+    swatches_custom: dict[str, ft.Container] = {}
+    _presets_hex_upper = {hx.upper() for hx, _ in _COLORES_TXT}
 
     def _pintar_swatches(clave_col: str) -> None:
         actual_c = str(estado_m.get(clave_col) or "auto")
+        actual_u = actual_c.upper()
         for val_c, circ in swatches_color[clave_col].items():
             sel = val_c.lower() == actual_c.lower()
             circ.border = ft.Border.all(2.5 if sel else 1, GOLD if sel else BORDER)
+        sc = swatches_custom.get(clave_col)
+        if sc is not None:
+            es_custom = (
+                actual_c.lower() != "auto"
+                and actual_u not in _presets_hex_upper
+                and bool(re.match(r"^#[0-9A-F]{6}$", actual_u))
+            )
+            sc.visible = es_custom
+            if es_custom:
+                sc.bgcolor = actual_u
+                sc.border = ft.Border.all(2.5, GOLD)
+                sc.tooltip = f"Color personalizado: {actual_u}"
 
     def _elegir_color(clave_col: str, valor_c: str) -> None:
         estado_m[clave_col] = valor_c
@@ -1305,6 +1393,47 @@ def _construir_panel_miniatura_partida(
             )
             swatches_color[clave_col][hx] = circ
             controles_c.append(circ)
+        circ_custom = ft.Container(
+            width=22,
+            height=22,
+            bgcolor=GOLD,
+            border_radius=11,
+            visible=False,
+            ink=True,
+            tooltip="Color personalizado",
+            on_click=lambda _e, kc=clave_col, etq=etiqueta: abrir_selector_color_completo(
+                page,
+                str(estado_m.get(kc) or "auto"),
+                lambda hx_n: _elegir_color(kc, hx_n),
+                titulo=f"{etq} — paleta completa",
+                permitir_auto=True,
+            ),
+        )
+        swatches_custom[clave_col] = circ_custom
+        controles_c.append(circ_custom)
+        btn_paleta_col = ft.Container(
+            height=22,
+            padding=ft.Padding.symmetric(horizontal=7, vertical=0),
+            bgcolor=SURFACE,
+            border=ft.Border.all(1, BORDER),
+            border_radius=11,
+            ink=True,
+            tooltip="Abrir paleta de colores completa (#HEX y sliders HSV)",
+            on_click=lambda _e, kc=clave_col, etq=etiqueta: abrir_selector_color_completo(
+                page,
+                str(estado_m.get(kc) or "auto"),
+                lambda hx_n: _elegir_color(kc, hx_n),
+                titulo=f"{etq} — paleta completa",
+                permitir_auto=True,
+            ),
+            content=ft.Row(
+                [ft.Icon(ft.Icons.PALETTE_OUTLINED, size=13, color=GOLD), ft.Text("Paleta", size=10, color=TEXT)],
+                spacing=3,
+                tight=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+        controles_c.append(btn_paleta_col)
         _pintar_swatches(clave_col)
         return ft.Row(controles_c, spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
 
@@ -1573,24 +1702,47 @@ def _construir_panel_miniatura_partida(
         except OSError:
             pass
 
-    def _render_preview_async(seq: int, cfg: dict[str, Any]) -> None:
+    def _render_preview_async(
+        seq: int,
+        cfg: dict[str, Any],
+        edit_ang: str | None = None,
+        reac_png: str | None = None,
+    ) -> None:
         fd, tmp_name = tempfile.mkstemp(prefix="clipslol_prev_", suffix=".jpg")
         os.close(fd)
         tmp_path = Path(tmp_name)
         raw_bytes: bytes | None = None
         err = ""
         try:
-            renderizar_miniatura_yt(
-                tmp_path,
-                campeon=cfg["campeon"],
-                texto=cfg["texto"],
-                skin_id=cfg["skin_id"],
-                badge_texto=cfg["badge_texto"] or None,
-                item_ids=cfg["item_ids"],
-                cache_dir=cache_dir,
-                guardar_preview_feed=False,
-                **_kw_render(cfg),
-            )
+            if edit_ang in ("A", "B", "C"):
+                riv_now = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+                renderizar_preview_variante_dinamica(
+                    tmp_path,
+                    edit_ang,
+                    campeon=cfg["campeon"],
+                    texto=cfg["texto"],
+                    skin_id=cfg["skin_id"],
+                    rival=riv_now or None,
+                    badge_texto=cfg["badge_texto"] or None,
+                    item_ids=cfg["item_ids"],
+                    reaccion_png=reac_png,
+                    vod_path=vod_path,
+                    vod_segundo=vod_segundo,
+                    cache_dir=cache_dir,
+                    estilo_global=_estilo_global(cfg),
+                )
+            else:
+                renderizar_miniatura_yt(
+                    tmp_path,
+                    campeon=cfg["campeon"],
+                    texto=cfg["texto"],
+                    skin_id=cfg["skin_id"],
+                    badge_texto=cfg["badge_texto"] or None,
+                    item_ids=cfg["item_ids"],
+                    cache_dir=cache_dir,
+                    guardar_preview_feed=False,
+                    **_kw_render(cfg),
+                )
             if tmp_path.is_file():
                 raw_bytes = tmp_path.read_bytes()
         except Exception as ex:
@@ -1607,7 +1759,8 @@ def _construir_panel_miniatura_partida(
                 lbl_estado_m.color = RED
             elif raw_bytes:
                 _pintar_preview_bytes(raw_bytes)
-                lbl_estado_m.value = f"Vista previa lista ({len(raw_bytes) // 1024} KB)"
+                suf_ang = f" · versión {edit_ang}" if edit_ang in ("A", "B", "C") else ""
+                lbl_estado_m.value = f"Vista previa lista ({len(raw_bytes) // 1024} KB{suf_ang})"
                 lbl_estado_m.color = MUTED
             try:
                 page.update()
@@ -1629,6 +1782,9 @@ def _construir_panel_miniatura_partida(
         estado_m["seq"] += 1
         seq_actual = estado_m["seq"]
         cfg_actual = _leer_cfg_actual()
+        ep_ref = estado_m.get("estado_pack_ref")
+        edit_ang = ep_ref.get("editando_ang") if isinstance(ep_ref, dict) else None
+        reac_png = ep_ref.get("reaccion_png") if isinstance(ep_ref, dict) else None
         ring_prev.visible = True
         try:
             page.update()
@@ -1636,9 +1792,17 @@ def _construir_panel_miniatura_partida(
             pass
 
         if inmediato:
-            threading.Thread(target=_render_preview_async, args=(seq_actual, cfg_actual), daemon=True).start()
+            threading.Thread(
+                target=_render_preview_async,
+                args=(seq_actual, cfg_actual, edit_ang, reac_png),
+                daemon=True,
+            ).start()
         else:
-            t = threading.Timer(0.32, _render_preview_async, args=(seq_actual, cfg_actual))
+            t = threading.Timer(
+                0.32,
+                _render_preview_async,
+                args=(seq_actual, cfg_actual, edit_ang, reac_png),
+            )
             t.daemon = True
             estado_m["timer"] = t
             t.start()
@@ -2128,12 +2292,14 @@ def _construir_panel_miniatura_partida(
         "reaccion_png": None,
         "regenerando_ang": set(),
         "editando_ang": None,
+        "snapshot_principal": None,
         "estilos_por_ang": {
             ak: dict(v["estilo"])
             for ak, v in _vars_pack_prev.items()
             if isinstance(v.get("estilo"), dict)
         },
     }
+    estado_m["estado_pack_ref"] = estado_pack
 
     def _aplicar_estilo_al_creador(est: dict[str, Any]) -> None:
         estado_m["texto_x"] = est.get("texto_x")
@@ -2186,40 +2352,72 @@ def _construir_panel_miniatura_partida(
                 pass
 
     def _cargar_variante_en_creador(ang_k: str) -> None:
-        estado_pack["editando_ang"] = ang_k
-        txt_titulo.value = str(campos_ang_pack[ang_k].value or "").strip()
+        if estado_pack.get("editando_ang") is None:
+            estado_pack["snapshot_principal"] = _leer_cfg_actual()
+        snap_base = estado_pack.get("snapshot_principal") or _leer_cfg_actual()
+        est_eff = dict(_estilo_global(snap_base))
         est_v = estado_pack["estilos_por_ang"].get(ang_k)
         if isinstance(est_v, dict) and est_v:
-            _aplicar_estilo_al_creador(est_v)
-        lbl_editando_ang.value = f"Editando versión {ang_k} · ajustá y guardá."
+            est_eff.update(est_v)
+        dd_c = dd_plantilla_cards.get(ang_k)
+        if dd_c is not None:
+            pl_c = str(dd_c.value or "heredar")
+            if pl_c != "heredar":
+                est_eff["plantilla_estilo"] = pl_c
+
+        estado_pack["editando_ang"] = ang_k
+        txt_titulo.value = str(campos_ang_pack[ang_k].value or "").strip()
+        _aplicar_estilo_al_creador(est_eff)
+
+        notas_ang = {
+            "A": "conserva tu foto de reacción" if estado_pack.get("reaccion_png") else "encuadre espejado",
+            "B": "conserva ítems y recuadro",
+            "C": "conserva duelo VS rival",
+        }
+        nota_txt = notas_ang.get(ang_k, "")
+        lbl_editando_ang.value = f"Editando versión {ang_k} en vivo" + (f" · {nota_txt}." if nota_txt else " · ajustá y guardá.")
         btn_guardar_en_ang.content = f"Guardar en {ang_k}"
         row_editando_ang.visible = True
         row_accion_principal.visible = False
         _programar_preview(inmediato=True)
-        mostrar_toast(f"Versión {ang_k} cargada en el creador", page=page)
+        mostrar_toast(f"Versión {ang_k} cargada arriba (preview en vivo)", page=page)
+
+    def _restaurar_creador_principal(refrescar_preview: bool = True) -> None:
+        snap = estado_pack.get("snapshot_principal")
+        estado_pack["snapshot_principal"] = None
+        if isinstance(snap, dict):
+            txt_titulo.value = str(snap.get("texto") or "")
+            txt_badge.value = str(snap.get("badge_texto") or "")
+            if snap.get("skin_id") is not None:
+                dd_skin.value = str(snap["skin_id"])
+            if isinstance(snap.get("item_ids"), list):
+                estado_m["item_ids"] = [str(x) for x in snap["item_ids"]][:4]
+                _refrescar_chips_items()
+            _aplicar_estilo_al_creador(_estilo_global(snap))
+        if refrescar_preview:
+            _programar_preview(inmediato=True)
 
     def _cancelar_edicion_ang(_e=None) -> None:
         estado_pack["editando_ang"] = None
         row_editando_ang.visible = False
         row_accion_principal.visible = True
-        try:
-            page.update()
-        except Exception:
-            pass
+        _restaurar_creador_principal(refrescar_preview=True)
 
     def _guardar_en_ang_click(_e=None) -> None:
         ang_k = estado_pack.get("editando_ang")
         if ang_k not in ("A", "B", "C"):
             return
         cfg_act = _leer_cfg_actual()
+        est_guard = _estilo_global(cfg_act)
         campos_ang_pack[ang_k].value = str(cfg_act["texto"] or "").strip()
-        estado_pack["estilos_por_ang"][ang_k] = _estilo_global(cfg_act)
+        estado_pack["estilos_por_ang"][ang_k] = est_guard
         if ang_k in dd_plantilla_cards:
             dd_plantilla_cards[ang_k].value = str(cfg_act.get("plantilla_estilo") or "heredar")
         estado_pack["editando_ang"] = None
         row_editando_ang.visible = False
         row_accion_principal.visible = True
-        _regenerar_una_variante_click(ang_k)
+        _regenerar_una_variante_click(ang_k, cfg_override=cfg_act, estilo_override=est_guard)
+        _restaurar_creador_principal(refrescar_preview=True)
 
     btn_guardar_en_ang.on_click = _guardar_en_ang_click
     btn_cancelar_ed_ang.on_click = _cancelar_edicion_ang
@@ -2503,6 +2701,9 @@ def _construir_panel_miniatura_partida(
                     btn_foto_reaccion.visible = False
                     chip_reaccion_pack.visible = True
                 _refrescar_favoritas_reaccion()
+                if estado_pack.get("editando_ang") == "A":
+                    _programar_preview(inmediato=True)
+                    return
                 try:
                     page.update()
                 except Exception:
@@ -2510,15 +2711,20 @@ def _construir_panel_miniatura_partida(
 
             def _borrar_fav(_e=None, target=p_fav) -> None:
                 eliminar_reaccion_favorita(target, cache_dir)
+                era_activa = False
                 if estado_pack.get("reaccion_png"):
                     try:
                         if Path(estado_pack["reaccion_png"]).resolve() == target.resolve():
                             estado_pack["reaccion_png"] = None
                             btn_foto_reaccion.visible = callable(seleccionar_imagen_fn)
                             chip_reaccion_pack.visible = False
+                            era_activa = True
                     except OSError:
                         pass
                 _refrescar_favoritas_reaccion()
+                if era_activa and estado_pack.get("editando_ang") == "A":
+                    _programar_preview(inmediato=True)
+                    return
                 try:
                     page.update()
                 except Exception:
@@ -2566,6 +2772,9 @@ def _construir_panel_miniatura_partida(
         btn_foto_reaccion.visible = callable(seleccionar_imagen_fn)
         chip_reaccion_pack.visible = False
         _refrescar_favoritas_reaccion()
+        if estado_pack.get("editando_ang") == "A":
+            _programar_preview(inmediato=True)
+            return
         try:
             page.update()
         except Exception:
@@ -2618,6 +2827,9 @@ def _construir_panel_miniatura_partida(
         btn_foto_reaccion.visible = False
         chip_reaccion_pack.visible = True
         _refrescar_favoritas_reaccion()
+        if estado_pack.get("editando_ang") == "A":
+            _programar_preview(inmediato=True)
+            return
         try:
             page.update()
         except Exception:
@@ -2801,15 +3013,23 @@ def _construir_panel_miniatura_partida(
             ),
         )
 
-    def _regenerar_una_variante_click(ang_k: str) -> None:
+    def _regenerar_una_variante_click(
+        ang_k: str,
+        *,
+        cfg_override: dict[str, Any] | None = None,
+        estilo_override: dict[str, Any] | None = None,
+    ) -> None:
         if estado_pack["generando"] or ang_k in estado_pack["regenerando_ang"]:
             return
         estado_pack["regenerando_ang"].add(ang_k)
         btn_regen_card_pack[ang_k].disabled = True
         ring_card_pack[ang_k].visible = True
-        cfg_actual = _leer_cfg_actual()
-        ov_k = _overrides_pack_efectivos().get(ang_k)
-        estilo_eff = {**_estilo_global(cfg_actual), **(ov_k or {})}
+        cfg_actual = dict(cfg_override) if isinstance(cfg_override, dict) else _leer_cfg_actual()
+        if isinstance(estilo_override, dict):
+            estilo_eff = dict(estilo_override)
+        else:
+            ov_k = _overrides_pack_efectivos().get(ang_k)
+            estilo_eff = {**_estilo_global(cfg_actual), **(ov_k or {})}
         riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
         texto_in = str(campos_ang_pack[ang_k].value or "").strip()
         reac_arg = estado_pack.get("reaccion_png")
@@ -3510,6 +3730,376 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     badges_fila.append(badge_estado(">60s", AMBER))
                 badges_row = ft.Row(badges_fila, spacing=6, tight=True)
 
+                ctx_corte_txt = _resumen_contexto_corte(
+                    c_ini,
+                    c_fin,
+                    ini_vod_s,
+                    eventos_partida,
+                    estado_p["segmentos_srt"],
+                )
+
+                btn_ver_tramo = ft.IconButton(
+                    icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
+                    icon_size=17,
+                    icon_color=CYAN,
+                    tooltip="Ver qué pasa en este corte (reproductor + 6 capturas clicables)",
+                    padding=0,
+                    width=26,
+                    height=26,
+                )
+
+                def _abrir_popup_preview_corte(
+                    _e=None,
+                    c_ref=corte,
+                    chk_ref=chk_c,
+                    idx_num=idx_c,
+                    mot_txt=motivo,
+                    mot_col=color_m,
+                ) -> None:
+                    p_ini = float(c_ref["inicio"])
+                    p_fin = float(c_ref["fin"])
+                    p_dur = max(0.1, float(c_ref.get("duracion_s", p_fin - p_ini)))
+                    p_rel_ini = max(0.0, p_ini - ini_vod_s)
+                    p_rel_fin = max(0.0, p_fin - ini_vod_s)
+                    dlg_ref: dict[str, Any] = {"player": None, "cerrado": False, "vel": 1.0, "pos_s": p_ini}
+
+                    def _dur_ms(seg_s: float) -> ft.Duration:
+                        return ft.Duration(milliseconds=max(0, int(round(float(seg_s) * 1000.0))))
+
+                    async def _hacer_seek_async(player_obj: Any, seg_s: float, auto_play: bool = True) -> None:
+                        if player_obj is None or dlg_ref.get("cerrado"):
+                            return
+                        try:
+                            await player_obj.seek(_dur_ms(seg_s))
+                            if auto_play and hasattr(player_obj, "play"):
+                                await player_obj.play()
+                        except Exception:
+                            pass
+
+                    async def _pausar_cerrar_async(player_obj: Any) -> None:
+                        if player_obj is None:
+                            return
+                        try:
+                            if hasattr(player_obj, "pause"):
+                                await player_obj.pause()
+                        except Exception:
+                            pass
+                        try:
+                            if hasattr(player_obj, "stop"):
+                                await player_obj.stop()
+                        except Exception:
+                            pass
+
+                    def _ir_a_seg(seg_s: float) -> None:
+                        seg_clamped = max(0.0, float(seg_s))
+                        dlg_ref["pos_s"] = seg_clamped
+                        pl = dlg_ref.get("player")
+                        if pl is not None:
+                            try:
+                                page.run_task(_hacer_seek_async, pl, seg_clamped, True)
+                            except Exception:
+                                pass
+
+                    lbl_vel = ft.Text("1.0x", size=11.5, color=TEXT, weight=ft.FontWeight.W_600)
+
+                    def _ciclar_velocidad(_ev=None) -> None:
+                        ciclo = (1.0, 1.5, 2.0)
+                        act_v = float(dlg_ref.get("vel") or 1.0)
+                        nxt_v = ciclo[(ciclo.index(act_v) + 1) % len(ciclo)] if act_v in ciclo else 1.0
+                        dlg_ref["vel"] = nxt_v
+                        lbl_vel.value = f"{nxt_v:.1f}x"
+                        pl = dlg_ref.get("player")
+                        if pl is not None:
+                            try:
+                                pl.playback_rate = nxt_v
+                                pl.update()
+                            except Exception:
+                                pass
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+
+                    sw_cortar_popup = ft.Switch(
+                        label="Cortar este tramo",
+                        value=bool(chk_ref.value),
+                        active_color=RED,
+                    )
+
+                    def _on_sw_popup(_ev=None) -> None:
+                        chk_ref.value = bool(sw_cortar_popup.value)
+                        _actualizar_resumen_partida()
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+
+                    sw_cortar_popup.on_change = _on_sw_popup
+
+                    vid_host = ft.Container(
+                        width=700,
+                        height=360,
+                        bgcolor=CONSOLA_BG,
+                        border=ft.Border.all(1, BORDER),
+                        border_radius=10,
+                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                        alignment=ft.Alignment.CENTER,
+                        content=ft.Text("Cargando reproductor del VOD...", size=12, color=MUTED),
+                    )
+                    try:
+                        from flet_video import PlaylistMode, Video, VideoMedia
+
+                        async def _seek_inicial(player_obj: Any) -> None:
+                            import asyncio as _asyncio
+                            for espera in (0.35, 0.75):
+                                if dlg_ref.get("cerrado"):
+                                    return
+                                await _asyncio.sleep(espera)
+                                await _hacer_seek_async(player_obj, p_ini, True)
+
+                        pl_obj = Video(
+                            key=f"vl_corte_{indice}_{idx_num}_{int(time.time() * 1000)}",
+                            playlist=[VideoMedia(resource=vod_path.resolve().as_uri())],
+                            autoplay=True,
+                            volume=65.0,
+                            expand=True,
+                            fit=ft.BoxFit.CONTAIN,
+                            fill_color=CONSOLA_BG,
+                            playlist_mode=PlaylistMode.NONE,
+                            on_load=lambda _ev: page.run_task(_hacer_seek_async, dlg_ref.get("player"), p_ini, True),
+                        )
+                        dlg_ref["player"] = pl_obj
+                        vid_host.content = pl_obj
+                        try:
+                            page.run_task(_seek_inicial, pl_obj)
+                        except Exception:
+                            pass
+                    except Exception as ex_v:
+                        vid_host.content = ft.Text(
+                            f"Reproductor no disponible ({ex_v}). Usá las 6 capturas de abajo.",
+                            size=11.5,
+                            color=AMBER,
+                            text_align=ft.TextAlign.CENTER,
+                        )
+
+                    ring_tira = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD)
+                    tira_row = ft.Row(
+                        [ring_tira, ft.Text("Extrayendo 6 capturas del tramo (FFmpeg local)...", size=11.5, color=MUTED)],
+                        spacing=8,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    )
+
+                    def _worker_tira() -> None:
+                        ff_bin = ubicar_binario_fn("ffmpeg")
+                        frames = extraer_tira_frames_tramo(
+                            vod_path,
+                            p_ini,
+                            p_fin,
+                            ffmpeg_bin=ff_bin,
+                            n_frames=6,
+                            ancho=220,
+                        )
+
+                        def _ui_tira() -> None:
+                            if dlg_ref.get("cerrado"):
+                                return
+                            tira_row.controls.clear()
+                            if not frames:
+                                tira_row.controls.append(
+                                    ft.Text("No se pudieron extraer capturas de este tramo.", size=11.5, color=MUTED)
+                                )
+                            else:
+                                for fr in frames:
+                                    t_f = float(fr["t_vod"])
+                                    t_rel_f = max(0.0, t_f - ini_vod_s)
+                                    card_f = ft.Container(
+                                        width=110,
+                                        height=64,
+                                        border_radius=7,
+                                        border=ft.Border.all(1, BORDER),
+                                        bgcolor=CONSOLA_BG,
+                                        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                                        ink=True,
+                                        tooltip=f"Saltar a {_fmt_mmss(t_f)} (partida {_fmt_mmss(t_rel_f)})",
+                                        on_click=lambda _ev, ts=t_f: _ir_a_seg(ts),
+                                        content=ft.Stack(
+                                            [
+                                                ft.Image(src=fr["jpg_bytes"], width=110, height=64, fit=ft.BoxFit.COVER),
+                                                ft.Container(
+                                                    left=4,
+                                                    bottom=3,
+                                                    bgcolor=ft.Colors.with_opacity(0.78, "#000000"),
+                                                    border_radius=4,
+                                                    padding=ft.Padding.symmetric(horizontal=4, vertical=1),
+                                                    content=ft.Text(
+                                                        _fmt_mmss(t_rel_f),
+                                                        size=9.5,
+                                                        color="#FFFFFF",
+                                                        weight=ft.FontWeight.W_600,
+                                                    ),
+                                                ),
+                                            ],
+                                            width=110,
+                                            height=64,
+                                        ),
+                                    )
+                                    tira_row.controls.append(card_f)
+                            try:
+                                page.update()
+                            except Exception:
+                                pass
+
+                        dispatch_ui_fn(_ui_tira)
+
+                    threading.Thread(target=_worker_tira, daemon=True).start()
+
+                    frases_tramo: list[str] = []
+                    for seg_s in estado_p["segmentos_srt"]:
+                        try:
+                            si = float(seg_s.get("inicio", -1.0))
+                            sf = float(seg_s.get("fin", si))
+                        except (TypeError, ValueError):
+                            continue
+                        if sf >= p_ini and si <= p_fin:
+                            ts_rel = _fmt_mmss(max(0.0, si - ini_vod_s))
+                            txt_s = re.sub(r"\s+", " ", str(seg_s.get("texto") or "")).strip()
+                            if txt_s:
+                                frases_tramo.append(f"{ts_rel} — {txt_s}")
+                        if len(frases_tramo) >= 6:
+                            break
+
+                    extras_srt: list[ft.Control] = []
+                    if frases_tramo:
+                        extras_srt.append(
+                            ft.Container(
+                                bgcolor=SURFACE_ALT,
+                                border=ft.Border.all(1, BORDER),
+                                border_radius=8,
+                                padding=8,
+                                content=ft.Column(
+                                    [
+                                        ft.Text("Voz detectada en este tramo (SRT):", size=11, weight=ft.FontWeight.W_600, color=CYAN),
+                                        ft.Text("\n".join(frases_tramo), size=11, color=MUTED, max_lines=4, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ],
+                                    spacing=3,
+                                    tight=True,
+                                ),
+                            )
+                        )
+
+                    def _cerrar_popup(_ev=None) -> None:
+                        if dlg_ref.get("cerrado"):
+                            return
+                        dlg_ref["cerrado"] = True
+                        pl = dlg_ref.get("player")
+                        dlg_ref["player"] = None
+                        if pl is not None:
+                            try:
+                                pl.playlist = []
+                                pl.update()
+                            except Exception:
+                                pass
+                            try:
+                                page.run_task(_pausar_cerrar_async, pl)
+                            except Exception:
+                                pass
+                        cerrar_dialogo(dlg_ref.get("dlg"), page=page)
+
+                    def _btn_salto(etq: str, fn_cb) -> ft.OutlinedButton:
+                        return ft.OutlinedButton(
+                            content=etq,
+                            style=ft.ButtonStyle(
+                                padding=ft.Padding.symmetric(horizontal=9, vertical=4),
+                                shape=ft.RoundedRectangleBorder(radius=8),
+                            ),
+                            on_click=fn_cb,
+                        )
+
+                    dlg_preview = ft.AlertDialog(
+                        modal=False,
+                        bgcolor=SURFACE,
+                        on_dismiss=_cerrar_popup,
+                        title=ft.Row(
+                            [
+                                ft.Text(
+                                    f"Corte #{idx_num:02d} · {_fmt_mmss(p_ini)} - {_fmt_mmss(p_fin)} "
+                                    f"(partida {_fmt_mmss(p_rel_ini)} - {_fmt_mmss(p_rel_fin)} · {p_dur:.1f}s)",
+                                    size=13.5,
+                                    weight=ft.FontWeight.BOLD,
+                                    color=TEXT,
+                                    expand=True,
+                                ),
+                                badge_estado(mot_txt, mot_col),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        content=ft.Container(
+                            width=710,
+                            content=ft.Column(
+                                [
+                                    vid_host,
+                                    ft.Row(
+                                        [
+                                            ft.Row(
+                                                [
+                                                    _btn_salto("Inicio", lambda _ev: _ir_a_seg(p_ini)),
+                                                    _btn_salto("Medio", lambda _ev: _ir_a_seg(p_ini + p_dur * 0.5)),
+                                                    _btn_salto("Fin", lambda _ev: _ir_a_seg(max(p_ini, p_fin - 2.0))),
+                                                    _btn_salto("-5s", lambda _ev: _ir_a_seg(max(0.0, float(dlg_ref["pos_s"]) - 5.0))),
+                                                    _btn_salto("+5s", lambda _ev: _ir_a_seg(float(dlg_ref["pos_s"]) + 5.0)),
+                                                    ft.Container(
+                                                        bgcolor=SURFACE_ALT,
+                                                        border=ft.Border.all(1, BORDER),
+                                                        border_radius=8,
+                                                        padding=ft.Padding.symmetric(horizontal=9, vertical=5),
+                                                        ink=True,
+                                                        tooltip="Cambiar velocidad de reproducción",
+                                                        on_click=_ciclar_velocidad,
+                                                        content=lbl_vel,
+                                                    ),
+                                                ],
+                                                spacing=5,
+                                                wrap=True,
+                                                tight=True,
+                                            ),
+                                            sw_cortar_popup,
+                                        ],
+                                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                        wrap=True,
+                                    ),
+                                    ft.Text(
+                                        "Tocá cualquier captura para saltar a ese segundo exacto:",
+                                        size=11,
+                                        color=MUTED,
+                                    ),
+                                    ft.Container(
+                                        bgcolor=CONSOLA_BG,
+                                        border=ft.Border.all(1, BORDER),
+                                        border_radius=8,
+                                        padding=6,
+                                        alignment=ft.Alignment.CENTER,
+                                        content=tira_row,
+                                    ),
+                                    *extras_srt,
+                                ],
+                                spacing=8,
+                                tight=True,
+                            ),
+                        ),
+                        actions=[
+                            boton("Cerrar", icono=ft.Icons.CLOSE, on_click=_cerrar_popup),
+                        ],
+                        actions_alignment=ft.MainAxisAlignment.END,
+                    )
+                    dlg_ref["dlg"] = dlg_preview
+                    abrir_dialogo(dlg_preview, page=page)
+
+                btn_ver_tramo.on_click = _abrir_popup_preview_corte
+                badges_row.controls.append(btn_ver_tramo)
+
                 btn_ia_tramo = ft.IconButton(
                     icon=ft.Icons.AUTO_AWESOME,
                     icon_size=16,
@@ -3585,6 +4175,21 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
                 btn_ia_tramo.on_click = _consultar_ia_tramo
                 badges_row.controls.append(btn_ia_tramo)
+                col_izq_corte: list[ft.Control] = [chk_c]
+                if ctx_corte_txt:
+                    col_izq_corte.append(
+                        ft.Container(
+                            padding=ft.Padding.only(left=36, bottom=2),
+                            content=ft.Text(
+                                ctx_corte_txt,
+                                size=10.5,
+                                color=MUTED,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                tooltip=ctx_corte_txt,
+                            ),
+                        )
+                    )
                 fila_corte = ft.Container(
                     bgcolor=SURFACE,
                     border=ft.Border.all(1, AMBER if es_largo else BORDER),
@@ -3592,7 +4197,10 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     padding=ft.Padding.symmetric(horizontal=10, vertical=3),
                     content=ft.Row(
                         [
-                            ft.Container(content=chk_c, expand=True),
+                            ft.Container(
+                                content=ft.Column(col_izq_corte, spacing=0, tight=True),
+                                expand=True,
+                            ),
                             badges_row,
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -4287,7 +4895,8 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     )
                     lbl_resumen_vod.color = GREEN
                     panel_miniatura_rapida.visible = False
-                    btn_generar_srt.visible = not bool(segs_srt)
+                    btn_generar_srt.visible = True
+                    btn_generar_srt.content = "Regenerar SRT" if bool(segs_srt) else "Generar SRT (Whisper)"
                     tarjetas_det = [
                         _construir_tarjeta_partida(
                             partida=p_dict,
@@ -4392,12 +5001,15 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 from transcripcion import generar_srt_nativo, transcribir_ventanas
 
                 champs_p = list(estado_vl.get("campeones_partidas") or [])
+                srt_vl_dir = _carpeta_srt_videos_largos(vod_path, Path(base_dir_fn()))
                 if ventanas:
                     srt_res = transcribir_ventanas(
                         vod_path,
                         ventanas,
                         campeones_prompt=champs_p,
                         progress_callback=_on_progreso_whisper,
+                        carpeta_salida=srt_vl_dir,
+                        nombre_salida="partidas.srt",
                     )
                 if srt_res is None:
                     srt_res = generar_srt_nativo(
@@ -4420,7 +5032,8 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     lbl_resumen_vod.color = RED
                     mostrar_toast(msg[:90], tipo="error", page=page)
                 else:
-                    btn_generar_srt.visible = False
+                    btn_generar_srt.visible = True
+                    btn_generar_srt.content = "Regenerar SRT"
                     lbl_resumen_vod.value = f"✅ SRT generado: {srt_res.name}. Redetectando partidas con voz..."
                     lbl_resumen_vod.color = GREEN
                     log_fn(f"[VIDEOS LARGOS] SRT generado: {srt_res}")

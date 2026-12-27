@@ -2240,26 +2240,18 @@ def eliminar_reaccion_favorita(ruta: str | Path, cache_dir: str | Path) -> bool:
     return True
 
 
-def _renderizar_una_variante_pack(
-    out_dir: Path,
-    pref: str,
+def _resolver_params_variante_pack(
     spec: dict[str, Any],
     *,
-    texto_v: str,
-    campeon: str,
-    skin_id: int = 0,
     rival_limpio: str | None = None,
     badge_texto: str | None = None,
     item_ids: list[int | str] | None = None,
     reaccion_png: str | Path | None = None,
     vod_path: str | Path | None = None,
     vod_segundo: float = 120.0,
-    cache_dir: Path | None = None,
-    guardar_preview_feed: bool = True,
     estilo_global: dict[str, Any] | None = None,
-) -> tuple[dict[str, Any], dict[str, Any]]:
+) -> dict[str, Any]:
     ang = str(spec["angulo"])
-    clave = str(spec["clave"])
     pl = dict(spec["plantilla"])
     usar_eco_v = False
     espejar_v = False
@@ -2331,6 +2323,109 @@ def _renderizar_una_variante_pack(
     usa_vod_v = bool(vod_path and (modo_v == "frame_vod" or est_pl_g == "momento_clave"))
     usa_items_v = bool(spec["usa_items"] or est_pl_g in ("item_heroe", "stats_laterales"))
     usa_badge_v = bool(spec["usa_badge"] or est_pl_g in ("item_heroe", "stats_laterales"))
+    return {
+        "rival": rival_v,
+        "badge_texto": badge_texto if usa_badge_v else None,
+        "item_ids": list(item_ids or []) if usa_items_v else [],
+        "vod_path": vod_path if usa_vod_v else None,
+        "vod_segundo": vod_segundo,
+        "reaccion_png": reaccion_png if spec["usa_reaccion"] else None,
+        "plantilla": pl,
+        "usar_eco": usar_eco_v,
+        "espejar_fondo": espejar_v,
+        "modo_fondo": modo_v,
+        "estilo_texto": eg.get("estilo_texto"),
+        "color_texto": eg.get("color_texto"),
+        "color_texto2": eg.get("color_texto2"),
+        "angulo_texto": float(ang_g) if isinstance(ang_g, (int, float)) else None,
+        "texto_escala": esc_g,
+        "eco_skin_id": eco_sk_g,
+        "eco_escala": eco_sc_g,
+        "eco_offset_x": eco_ox_g,
+        "eco_offset_y": eco_oy_g,
+        "eco_opacidad": eco_op_g,
+        "plantilla_estilo": est_pl_g,
+        "texto_x": tx_g,
+        "texto_y": ty_g,
+    }
+
+
+def renderizar_preview_variante_dinamica(
+    salida_jpg: str | Path,
+    angulo: str,
+    *,
+    campeon: str,
+    texto: str,
+    skin_id: int = 0,
+    rival: str | None = None,
+    badge_texto: str | None = None,
+    item_ids: list[int | str] | None = None,
+    reaccion_png: str | Path | None = None,
+    vod_path: str | Path | None = None,
+    vod_segundo: float = 120.0,
+    cache_dir: Path | None = None,
+    estilo_global: dict[str, Any] | None = None,
+) -> Path:
+    """Renderiza una vista previa 1:1 de una variante (A, B o C) sin modificar el manifiesto JSON."""
+    ang_norm = str(angulo or "").strip().upper()
+    spec_map = {str(s["angulo"]): s for s in ANGULOS_MINIATURA_DINAMICA}
+    if ang_norm not in spec_map:
+        raise ValueError(f"Ángulo inválido: {angulo!r}. Se esperaba A, B o C.")
+    rival_limpio = str(rival or "").strip() or None
+    kw_var = _resolver_params_variante_pack(
+        spec_map[ang_norm],
+        rival_limpio=rival_limpio,
+        badge_texto=badge_texto,
+        item_ids=item_ids,
+        reaccion_png=reaccion_png,
+        vod_path=vod_path,
+        vod_segundo=vod_segundo,
+        estilo_global=estilo_global,
+    )
+    out_p = Path(salida_jpg)
+    renderizar_miniatura_yt(
+        out_p,
+        campeon=campeon,
+        texto=texto,
+        skin_id=skin_id,
+        cache_dir=cache_dir,
+        guardar_preview_feed=False,
+        **kw_var,
+    )
+    return out_p
+
+
+def _renderizar_una_variante_pack(
+    out_dir: Path,
+    pref: str,
+    spec: dict[str, Any],
+    *,
+    texto_v: str,
+    campeon: str,
+    skin_id: int = 0,
+    rival_limpio: str | None = None,
+    badge_texto: str | None = None,
+    item_ids: list[int | str] | None = None,
+    reaccion_png: str | Path | None = None,
+    vod_path: str | Path | None = None,
+    vod_segundo: float = 120.0,
+    cache_dir: Path | None = None,
+    guardar_preview_feed: bool = True,
+    estilo_global: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    ang = str(spec["angulo"])
+    clave = str(spec["clave"])
+    eg = dict(estilo_global or {})
+    kw_var = _resolver_params_variante_pack(
+        spec,
+        rival_limpio=rival_limpio,
+        badge_texto=badge_texto,
+        item_ids=item_ids,
+        reaccion_png=reaccion_png,
+        vod_path=vod_path,
+        vod_segundo=vod_segundo,
+        estilo_global=eg,
+    )
 
     salida_jpg = out_dir / f"{pref}_{ang}_{clave}.jpg"
     renderizar_miniatura_yt(
@@ -2338,31 +2433,9 @@ def _renderizar_una_variante_pack(
         campeon=campeon,
         texto=texto_v,
         skin_id=skin_id,
-        rival=rival_v,
-        badge_texto=badge_texto if usa_badge_v else None,
-        item_ids=list(item_ids or []) if usa_items_v else [],
-        vod_path=vod_path if usa_vod_v else None,
-        vod_segundo=vod_segundo,
-        reaccion_png=reaccion_png if spec["usa_reaccion"] else None,
-        plantilla=pl,
         cache_dir=cache_dir,
-        usar_eco=usar_eco_v,
-        espejar_fondo=espejar_v,
         guardar_preview_feed=guardar_preview_feed,
-        modo_fondo=modo_v,
-        estilo_texto=eg.get("estilo_texto"),
-        color_texto=eg.get("color_texto"),
-        color_texto2=eg.get("color_texto2"),
-        angulo_texto=float(ang_g) if isinstance(ang_g, (int, float)) else None,
-        texto_escala=esc_g,
-        eco_skin_id=eco_sk_g,
-        eco_escala=eco_sc_g,
-        eco_offset_x=eco_ox_g,
-        eco_offset_y=eco_oy_g,
-        eco_opacidad=eco_op_g,
-        plantilla_estilo=est_pl_g,
-        texto_x=tx_g,
-        texto_y=ty_g,
+        **kw_var,
     )
     tam = salida_jpg.stat().st_size if salida_jpg.is_file() else 0
     if tam > YOUTUBE_THUMB_MAX_BYTES:

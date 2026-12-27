@@ -822,3 +822,87 @@ def test_miniatura_eco_detras_del_campeon_y_panel_opaco(tmp_path, monkeypatch):
     assert alpha.getpixel((250, 360)) == 255
     assert alpha.getpixel((10, 360)) < 20
 
+
+def test_srt_videos_largos_separado_de_clips(tmp_path):
+    from ui import videos_largos as vl
+
+    base = tmp_path / "App"
+    vod = base / "VODs" / "VOD_10-10_20hs" / "grabacion.mp4"
+    vod.parent.mkdir(parents=True)
+    vod.write_bytes(b"mp4")
+
+    # SRT ralo de Clips en <vod>.ventanas/ventanas.srt debe ignorarse en Videos Largos
+    vent_dir = vod.with_suffix(".ventanas")
+    vent_dir.mkdir()
+    (vent_dir / "ventanas.srt").write_text(
+        "1\n00:00:10,000 --> 00:00:12,000\nSolo clip de prueba\n",
+        encoding="utf-8",
+    )
+    assert vl._cargar_segmentos_srt_vod(vod, base) == []
+
+    # SRT aislado de Videos Largos sí debe cargarse
+    srt_vl_dir = vl._carpeta_srt_videos_largos(vod, base)
+    srt_vl_dir.mkdir(parents=True)
+    (srt_vl_dir / "partidas.srt").write_text(
+        "1\n00:01:05,000 --> 00:01:08,500\nHola esto es partida completa\n",
+        encoding="utf-8",
+    )
+    segs = vl._cargar_segmentos_srt_vod(vod, base)
+    assert len(segs) == 1
+    assert "partida completa" in segs[0]["texto"]
+    assert "Videos_Largos" in str(srt_vl_dir)
+    assert ".ventanas" not in str(srt_vl_dir)
+
+
+def test_resumen_contexto_corte_y_extraer_tira_frames(tmp_path, monkeypatch):
+    import subprocess
+    import gameplay_largo as gl
+    from ui import videos_largos as vl
+
+    eventos = [
+        {"vod_s": 110.0, "EventName": "ChampionKill"},
+        {"vod_s": 210.0, "EventName": "DragonKill"},
+    ]
+    segs = [{"inicio": 150.0, "fin": 153.0, "texto": "vamos a base a comprar"}]
+    res = vl._resumen_contexto_corte(120.0, 200.0, 60.0, eventos, segs)
+    assert "Antes: Kill 00:50" in res
+    assert "Después: Dragón 02:30" in res
+    assert "vamos a base" in res
+
+    calls = []
+
+    def fake_run(cmd, *a, **k):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=b"\xff\xd8\xff\xe0fake")
+
+    monkeypatch.setattr(gl.subprocess, "run", fake_run)
+    frames = gl.extraer_tira_frames_tramo(tmp_path / "v.mp4", 10.0, 40.0, n_frames=6, ancho=200)
+    assert len(frames) == 6
+    assert len(calls) == 6
+    assert frames[0]["t_vod"] == 10.0
+    assert frames[-1]["t_vod"] < 40.0
+
+
+def test_preview_variante_dinamica_no_crea_manifiesto(tmp_path, monkeypatch):
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((20, 40, 100), (240, 90, 50))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 160, 40, 255)))
+
+    out_prev = tmp_path / "prev_b.jpg"
+    gmy.renderizar_preview_variante_dinamica(
+        out_prev,
+        "B",
+        campeon="KSante",
+        texto="BUILD ROTA",
+        badge_texto="12/1/7",
+        item_ids=[3068],
+        cache_dir=tmp_path / "cache",
+        estilo_global={"plantilla_estilo": "clasica", "color_texto": "#12AB34"},
+    )
+    assert out_prev.is_file() and out_prev.stat().st_size > 1000
+    assert not list(tmp_path.glob("*_pack_dinamico.json"))
+
+

@@ -26,6 +26,7 @@ from ui.tema import (
     SURFACE_ALT,
     TEXT,
     abrir_dialogo,
+    abrir_selector_color_completo,
     boton,
     campo,
     cerrar_dialogo,
@@ -259,12 +260,6 @@ def construir_vista_config(ctx: dict) -> dict:
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
-    overlay_habilidades_switch = ft.Switch(
-        label="Mostrar habilidades (Q/W/E/R) detectadas del HUD sobre el clip",
-        value=bool(config.get("overlay_habilidades", False)),
-        active_color=GOLD,
-        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
-    )
     ab_layout_dropdown = ft.Dropdown(
         label="Variante de diseño A/B",
         value=config.get("ab_layout", "off"),
@@ -326,7 +321,7 @@ def construir_vista_config(ctx: dict) -> dict:
         config["quemar_gancho_video"] = False if manual_activo else bool(quemar_gancho_switch.value)
         config["quemar_cta_cierre"] = False if manual_activo else bool(quemar_cta_switch.value)
         config["normalizar_audio_clips"] = bool(normalizar_audio_switch.value)
-        config["overlay_habilidades"] = bool(overlay_habilidades_switch.value)
+        config["overlay_habilidades"] = False
         config["ab_layout"] = ab_layout_dropdown.value or "off"
         config["separacion_minima"] = round(float(separacion_slider.value), 1)
         config["modo_analisis"] = modo_dropdown.value
@@ -612,7 +607,6 @@ def construir_vista_config(ctx: dict) -> dict:
         ft.Column([fila_quemar_textos, lbl_margen_bloqueo], spacing=2, tight=True),
         modo_margen_manual_switch,
         normalizar_audio_switch,
-        overlay_habilidades_switch,
         ab_layout_dropdown,
         btn_perfil_retencion,
         max_width=880,
@@ -2222,7 +2216,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 dd_fuente_texto.value = _est_rev["fuente"]
                 txt_fuente_custom.value = _est_rev["fuente_custom_path"]
                 dd_estilo_tarjeta.value = _est_rev["estilo_tarjeta"]
-                dd_color_acento_texto.value = _est_rev["color_acento"]
+                _sincronizar_color_acento_ui(_est_rev["color_acento"])
                 dd_ritmo_subtitulos.value = _est_rev["ritmo_subtitulos"]
                 slider_escala_texto.value = float(_est_rev["escala"])
                 sw_resaltar_kw.value = bool(_est_rev["resaltar_keywords"])
@@ -2280,7 +2274,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 pass
 
     for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field, perfil_juego_dropdown,
-               quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, overlay_habilidades_switch, ab_layout_dropdown,
+               quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, ab_layout_dropdown,
                preset_dropdown, cam_switch, kda_switch, watermark_switch, watermark_platform,
                watermark_name, cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
         _wrap_on_change(_c)
@@ -2862,12 +2856,59 @@ def construir_vista_config(ctx: dict) -> dict:
         width=340,
         dense=True,
     )
+    _claves_colores_preset = {hx.upper() for hx, _ in _rg_cfg.COLORES_ACENTO_TEXTO}
     dd_color_acento_texto = ft.Dropdown(
         label="Color de acento / borde",
         value=_est_txt_ini["color_acento"],
         options=[ft.DropdownOption(key=hx, text=nom) for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
         width=220,
         dense=True,
+    )
+    preview_swatch_acento = ft.Container(
+        width=20,
+        height=20,
+        bgcolor=_est_txt_ini["color_acento"],
+        border_radius=10,
+        border=ft.Border.all(1.5, BORDER),
+    )
+
+    def _sincronizar_color_acento_ui(hx_raw: str | None) -> str:
+        hx_ok = _rg_cfg.normalizar_estilo_texto({"color_acento": hx_raw})["color_acento"]
+        opts_base = [
+            ft.DropdownOption(key=hx_p, text=nom_p)
+            for hx_p, nom_p in _rg_cfg.COLORES_ACENTO_TEXTO
+        ]
+        if hx_ok.upper() not in _claves_colores_preset:
+            opts_base.append(ft.DropdownOption(key=hx_ok, text=f"Personalizado ({hx_ok})"))
+        dd_color_acento_texto.options = opts_base
+        dd_color_acento_texto.value = hx_ok
+        preview_swatch_acento.bgcolor = hx_ok
+        return hx_ok
+
+    _sincronizar_color_acento_ui(_est_txt_ini["color_acento"])
+
+    def _abrir_paleta_acento(_e=None) -> None:
+        abrir_selector_color_completo(
+            page,
+            str(dd_color_acento_texto.value or "#C8AA6E"),
+            lambda hx: (_sincronizar_color_acento_ui(hx), _actualizar_preview_estilo_texto()),
+            titulo="Color de acento / borde",
+        )
+
+    btn_paleta_acento = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=9, vertical=6),
+        ink=True,
+        tooltip="Abrir paleta de colores completa (#HEX y sliders HSV)",
+        on_click=_abrir_paleta_acento,
+        content=ft.Row(
+            [preview_swatch_acento, ft.Icon(ft.Icons.PALETTE_OUTLINED, size=16, color=GOLD), ft.Text("Paleta", size=12, color=TEXT)],
+            spacing=5,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
     )
     dd_ritmo_subtitulos = ft.Dropdown(
         label="Ritmo de subtítulos (todos los juegos)",
@@ -2939,6 +2980,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 except Exception:
                     pass
         est_now = _estilo_texto_actual()
+        preview_swatch_acento.bgcolor = est_now["color_acento"]
         es_custom = est_now["fuente"] == "custom"
         txt_fuente_custom.visible = es_custom
         btn_elegir_fuente_custom.visible = es_custom
@@ -3009,6 +3051,7 @@ def construir_vista_config(ctx: dict) -> dict:
         ft.Row(
             [
                 dd_color_acento_texto,
+                btn_paleta_acento,
                 dd_ritmo_subtitulos,
                 ft.Column([lbl_escala_texto, slider_escala_texto], spacing=2, tight=True),
             ],

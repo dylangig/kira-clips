@@ -27,18 +27,29 @@ except Exception:  # pragma: no cover - OpenCV es opcional en tiempo de import
     cv2 = None
     np = None
 
-# Region de la barra (Q..R) en un frame normalizado a 1920x1080 y posicion de cada icono dentro de ella.
+# Region de referencia de la barra (Q..R) en 1920x1080 (fallback si la auto-deteccion de escala no alcanza confianza).
 REGION = (800, 988, 180, 42)  # x, y, w, h
 SLOTS = {"Q": (6, 4, 36, 32), "W": (51, 4, 36, 32), "E": (95, 4, 36, 32), "R": (139, 4, 36, 32)}
-FPS_ANALISIS = 15
-MAX_CASTS = 12
-DEBOUNCE_S = 0.85
-PRE_LEAD_S = 0.08
-BADGE_S = 1.85
-COMBO_GAP_S = 1.80
-COMBO_HOLD_MAX_S = 2.85
+# Geometria universal relativa al ancla inferior-central (960, 1080) a escala k=1.00 (HUD Scale 0% en 1920x1080).
+_ANCLA_X, _ANCLA_Y = 960.0, 1080.0
+_SLOTS_REL_K1 = {
+    "Q": (-156.0, -92.0, 40.0, 40.0),
+    "W": (-111.0, -92.0, 40.0, 40.0),
+    "E": (-66.0, -92.0, 40.0, 40.0),
+    "R": (-21.0, -92.0, 40.0, 40.0),
+}
+_HUD_BANDA_AUTO = (620, 860, 640, 220)  # x, y, w, h
+_HUD_SCORE_MIN = 120.0
+FPS_ANALISIS = 20
+MAX_CASTS = 14
+DEBOUNCE_S = 0.70
+DEBOUNCE_RECAST_S = 0.22
+PRE_LEAD_S = 0.05
+BADGE_S = 0.85
+COMBO_GAP_S = 1.15
+COMBO_HOLD_MAX_S = 1.25
 MAX_EN_FILA = 4
-CACHE_VERSION = 2
+CACHE_VERSION = 6
 SIDECAR_CASTS = "habilidades_casts.json"
 PRE_HAB_SUFFIX = ".pre_hab.mp4"
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".m4v", ".flv", ".webm", ".ts", ".avi"}
@@ -239,7 +250,11 @@ def serializar_casts(casts: list[dict]) -> list[dict]:
         b64 = c.get("icono_b64") or _icono_a_b64(c.get("icono"))
         if not b64:
             continue
-        out.append({"t": t_val, "tecla": tecla, "icono_b64": str(b64)})
+        item = {"t": t_val, "tecla": tecla, "icono_b64": str(b64)}
+        tipo = str(c.get("tipo") or "").strip().lower()
+        if tipo in ("cast", "recast"):
+            item["tipo"] = tipo
+        out.append(item)
     return out
 
 
@@ -260,7 +275,11 @@ def deserializar_casts(items: list[dict]) -> list[dict]:
         icono = _b64_a_icono(str(item.get("icono_b64") or ""))
         if icono is None:
             continue
-        out.append({"t": t_val, "tecla": tecla, "icono": icono})
+        obj = {"t": t_val, "tecla": tecla, "icono": icono}
+        tipo = str(item.get("tipo") or "").strip().lower()
+        if tipo in ("cast", "recast"):
+            obj["tipo"] = tipo
+        out.append(obj)
     out.sort(key=lambda c: c["t"])
     return out
 
@@ -300,6 +319,166 @@ def cargar_casts_clip(clip_dir: Path | str) -> list[dict]:
     return []
 
 
+def construir_region_y_slots_por_escala(
+    k: float,
+    margen: int = 4,
+) -> tuple[tuple[int, int, int, int], dict[str, tuple[int, int, int, int]]]:
+    """Devuelve ``(region, slots)`` en 1920x1080 para un factor de escala de HUD ``k`` (0.85..1.75)."""
+    kf = float(k)
+    abs_slots: dict[str, tuple[int, int, int, int]] = {}
+    for tecla, (dx, dy, sw, sh) in _SLOTS_REL_K1.items():
+        sx = int(round(_ANCLA_X + dx * kf))
+        sy = int(round(_ANCLA_Y + dy * kf))
+        w = max(12, int(round(sw * kf)))
+        h = max(12, int(round(sh * kf)))
+        abs_slots[tecla] = (sx, sy, w, h)
+    rx0 = max(0, min(v[0] for v in abs_slots.values()) - int(margen))
+    ry0 = max(0, min(v[1] for v in abs_slots.values()) - int(margen))
+    rx1 = min(1920, max(v[0] + v[2] for v in abs_slots.values()) + int(margen))
+    ry1 = min(1080, max(v[1] + v[3] for v in abs_slots.values()) + int(margen))
+    region = (rx0, ry0, max(16, rx1 - rx0), max(16, ry1 - ry0))
+    slots = {t: (sx - rx0, sy - ry0, w, h) for t, (sx, sy, w, h) in abs_slots.items()}
+    return region, slots
+
+
+def detectar_escala_hud_en_frame(
+    frame_bgr,
+    *,
+    origen_xy: tuple[int, int] = (0, 0),
+) -> tuple[float, float]:
+    """Encuentra el mejor factor de escala ``k`` (HUD 0%..100%) buscando los 4 slots Q..R + barra de vida."""
+    if cv2 is None or np is None or frame_bgr is None or frame_bgr.size == 0:
+        return 0.0, 1.0
+    ox, oy = int(origen_xy[0]), int(origen_xy[1])
+    h_img, w_img = frame_bgr.shape[:2]
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    hsv = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2HSV)
+    sobx = np.abs(cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3))
+    soby = np.abs(cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3))
+    # Verde normal o amarillo (modo daltónico de LoL)
+    hp_color = ((hsv[..., 0] >= 18) & (hsv[..., 0] <= 88) & (hsv[..., 1] >= 65) & (hsv[..., 2] >= 55)).astype(np.float32)
+
+    best_score = -1e9
+    best_k = 1.0
+    for k in np.linspace(0.85, 1.75, 91):
+        kf = float(k)
+        y0 = int(round(_ANCLA_Y - 92.0 * kf)) - oy
+        y1 = int(round(_ANCLA_Y - 52.0 * kf)) - oy
+        yhp0 = int(round(_ANCLA_Y - 36.0 * kf)) - oy
+        yhp1 = int(round(_ANCLA_Y - 26.0 * kf)) - oy
+        xq = int(round(_ANCLA_X - 156.0 * kf)) - ox
+        xr2 = int(round(_ANCLA_X + 19.0 * kf)) - ox
+        xhp0 = int(round(_ANCLA_X - 189.0 * kf)) - ox
+        xhp1 = int(round(_ANCLA_X + 95.0 * kf)) - ox
+        if y0 < 2 or yhp1 >= h_img - 1 or xhp0 < 0 or xhp1 >= w_img or xq < 1 or xr2 >= w_img - 1:
+            continue
+        if y1 <= y0 + 8 or yhp1 <= yhp0 + 2:
+            continue
+
+        h_edge = float(
+            soby[max(0, y0 - 1):min(h_img, y0 + 2), xq:xr2].mean()
+            + soby[max(0, y1 - 1):min(h_img, y1 + 2), xq:xr2].mean()
+        )
+        xs_v = [int(round(_ANCLA_X + d * kf)) - ox for d in (-156, -116, -111, -71, -66, -26, -21, 19)]
+        v_edge = float(np.mean([sobx[y0:y1, max(0, x - 1):min(w_img, x + 2)].mean() for x in xs_v]))
+
+        gaps = [
+            float(gray[y0 + 2:y1 - 2, max(0, int(round(_ANCLA_X + a * kf)) - ox):min(w_img, int(round(_ANCLA_X + b * kf)) - ox)].mean())
+            for a, b in ((-116, -111), (-71, -66), (-26, -21))
+            if int(round(_ANCLA_X + b * kf)) > int(round(_ANCLA_X + a * kf))
+        ]
+        slots_v = [
+            float(gray[y0 + 3:y1 - 3, max(0, int(round(_ANCLA_X + a * kf)) - ox):min(w_img, int(round(_ANCLA_X + b * kf)) - ox)].mean())
+            for a, b in ((-156, -116), (-111, -71), (-66, -26), (-21, 19))
+        ]
+        gap_bonus = max(0.0, float(np.mean(slots_v) - np.mean(gaps))) if gaps else 0.0
+
+        hp_g = float(hp_color[yhp0:yhp1, xhp0:xhp1].mean())
+        ab_g = float(hp_color[y0:y1, xq:xr2].mean())
+        hp_edge = float(soby[max(0, yhp0 - 1):min(h_img, yhp0 + 2), xhp0:xhp1].mean())
+        sc = h_edge + 1.2 * v_edge + 1.0 * gap_bonus + 0.8 * hp_edge + (hp_g - ab_g) * 220.0
+        if sc > best_score:
+            best_score = sc
+            best_k = round(kf, 3)
+    return (0.0 if best_score < -1e8 else best_score), best_k
+
+
+def detectar_region_hud(
+    video: Path,
+    inicio: float,
+    fin: float,
+    ffmpeg_bin: str = "ffmpeg",
+) -> tuple[tuple[int, int, int, int], dict[str, tuple[int, int, int, int]]] | None:
+    """Detecta automáticamente la escala del HUD (0%..100%) tomando la mediana temporal de 5 frames."""
+    if cv2 is None or np is None:
+        return None
+    vp = Path(video)
+    if not vp.is_file() or fin <= inicio:
+        return None
+    bx, by, bw, bh = _HUD_BANDA_AUTO
+    dur = max(0.5, float(fin) - float(inicio))
+    fracs = (0.12, 0.30, 0.50, 0.70, 0.88)
+    frames: list[np.ndarray] = []
+    vf = f"scale=1920:1080:flags=bilinear,crop={bw}:{bh}:{bx}:{by}"
+    for fr in fracs:
+        t_s = max(0.0, float(inicio) + dur * fr)
+        cmd = [
+            ffmpeg_bin, "-v", "error", "-ss", f"{t_s:.3f}", "-i", str(vp),
+            "-frames:v", "1", "-an", "-vf", vf, "-f", "rawvideo", "-pix_fmt", "bgr24", "-",
+        ]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=20, creationflags=_flags())
+            if r.returncode == 0 and len(r.stdout) >= bw * bh * 3:
+                arr = np.frombuffer(r.stdout[: bw * bh * 3], dtype=np.uint8).reshape(bh, bw, 3)
+                frames.append(arr)
+        except Exception:
+            continue
+    if len(frames) < 2:
+        return None
+    mediana = np.median(np.stack(frames, axis=0), axis=0).astype(np.uint8)
+    score, k = detectar_escala_hud_en_frame(mediana, origen_xy=(bx, by))
+    if score < _HUD_SCORE_MIN:
+        return None
+    return construir_region_y_slots_por_escala(k)
+
+
+def _escalar_slots_a_region(region: tuple[int, int, int, int]) -> dict[str, tuple[int, int, int, int]]:
+    _rx, _ry, rw, rh = region
+    if (rw, rh) == (REGION[2], REGION[3]):
+        return dict(SLOTS)
+    sx_f = rw / float(REGION[2])
+    sy_f = rh / float(REGION[3])
+    return {
+        t: (int(round(sx * sx_f)), int(round(sy * sy_f)), max(8, int(round(sw * sx_f))), max(8, int(round(sh * sy_f))))
+        for t, (sx, sy, sw, sh) in SLOTS.items()
+    }
+
+
+def _parche_normalizado(bgr_crop, hsv_crop) -> "np.ndarray | None":
+    """Devuelve un parche 16x16 normalizado en brillo/contraste ignorando texto blanco."""
+    if bgr_crop.size == 0 or hsv_crop.size == 0:
+        return None
+    white_txt = (hsv_crop[..., 1] < 45) & (hsv_crop[..., 2] > 185)
+    gray = cv2.cvtColor(bgr_crop, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    valid = ~white_txt
+    if valid.sum() >= 12:
+        gray = gray.copy()
+        gray[white_txt] = float(gray[valid].mean())
+    patch = cv2.resize(gray, (16, 16), interpolation=cv2.INTER_AREA)
+    mean_p = float(patch.mean())
+    return patch - mean_p
+
+
+def _correlacion_parches(a, b) -> float:
+    af = a.ravel().astype(np.float32)
+    bf = b.ravel().astype(np.float32)
+    na = float(np.linalg.norm(af))
+    nb = float(np.linalg.norm(bf))
+    if na < 1e-4 or nb < 1e-4:
+        return 1.0
+    return float(np.dot(af, bf) / (na * nb))
+
+
 def detectar_casts(
     video: Path,
     inicio: float,
@@ -309,14 +488,25 @@ def detectar_casts(
     usar_cache: bool = True,
     region: tuple[int, int, int, int] | None = None,
 ) -> list[dict]:
-    """Devuelve ``[{'t': seg_relativo_al_clip, 'tecla': 'Q', 'icono': ndarray BGR}, ...]`` ordenado por t.
+    """Devuelve ``[{'t': seg_relativo_al_clip, 'tecla': 'Q', 'icono': ndarray BGR, 'tipo': 'cast'|'recast'}, ...]``.
 
-    Analiza el interior de cada icono (evita sangrado de bordes vecinos y numeros de cooldown):
-    registra un cast cuando una habilidad pasa de "lista" a cooldown azul o a estado atenuado/activo.
+    - Auto-detecta la escala del HUD (0%..100%) cuando ``region`` es ``None``.
+    - Excluye el texto blanco del contador de cooldown/costo para evitar disparos tardios en medio del CD.
+    - Usa baseline relativo por slot (funciona bien con campeones de iconos azules como Sylas).
+    - Detecta recasts (ej. Sylas E1 -> E2, Lee Sin Q1 -> Q2) por cambio estructural persistente del icono.
     """
     if cv2 is None or np is None or fin <= inicio:
         return []
-    reg = tuple(int(v) for v in (region if region is not None else REGION))
+    if region is None:
+        auto = detectar_region_hud(Path(video), inicio, fin, ffmpeg_bin)
+        if auto is not None:
+            reg, slots_eff = auto
+        else:
+            reg, slots_eff = REGION, dict(SLOTS)
+    else:
+        reg = tuple(int(v) for v in region)
+        slots_eff = _escalar_slots_a_region(reg)
+
     try:
         import cache_analisis as _cache_analisis
     except Exception:
@@ -342,36 +532,168 @@ def detectar_casts(
             _cache_analisis.guardar_cache_analisis(clave, {"casts": []})
         return []
     hsv = np.array([cv2.cvtColor(f, cv2.COLOR_BGR2HSV) for f in frames])
-    min_lista, min_cd = 2, 4
+    n_fr = len(frames)
+    fh, fw = frames.shape[1:3]
+    min_lista, min_cd = 2, 3
     casts: list[dict] = []
-    for tecla, (sx, sy, sw, sh) in SLOTS.items():
-        z = hsv[:, sy + 4:sy + sh - 4, sx + 4:sx + sw - 4]
-        v_mean = z[..., 2].mean(axis=(1, 2))
-        blue_cd = ((z[..., 0] >= 92) & (z[..., 0] <= 128) & (z[..., 1] >= 55) & (z[..., 2] <= 180)).mean(axis=(1, 2))
-        red_mask = (((z[..., 0] < 8) | (z[..., 0] > 172)) & (z[..., 1] > 100) & (z[..., 2] > 80)).mean(axis=(1, 2))
 
-        no_cd = (blue_cd < 0.45) & (red_mask < 0.15)
-        if not no_cd.any():
+    for tecla, (sx, sy, sw, sh) in slots_eff.items():
+        sx0, sy0 = max(0, sx), max(0, sy)
+        sx1, sy1 = min(fw, sx + sw), min(fh, sy + sh)
+        w_s, h_s = sx1 - sx0, sy1 - sy0
+        if w_s < 8 or h_s < 8:
             continue
-        v_ready_ref = float(np.percentile(v_mean[no_cd], 75))
-        en_cd = blue_cd >= 0.52
-        en_dim = (~en_cd) & (v_ready_ref >= 60.0) & (v_mean < v_ready_ref * 0.65)
-        lista = (~en_cd) & (~en_dim) & (red_mask < 0.15)
+        px, py = max(2, w_s // 8), max(2, h_s // 8)
+        ix0, ix1 = sx0 + px, sx1 - px
+        iy0, iy1 = sy0 + py, sy1 - py
+        if ix1 - ix0 < 6 or iy1 - iy0 < 6:
+            ix0, ix1, iy0, iy1 = sx0, sx1, sy0, sy1
 
-        ultimo = -999.0
-        for i in range(min_lista, len(lista) - min_cd):
-            if lista[i - min_lista:i].all() and not lista[i:i + min_cd].any():
-                if red_mask[i + 1] > 0.15 or red_mask[i + 2] > 0.15:
+        # Anillo perimetral exterior del slot para detectar borde dorado de recast (ej. Sylas E1 -> E2)
+        ring_mask = np.zeros((h_s, w_s), dtype=bool)
+        bw = max(2, min(4, w_s // 9))
+        ring_mask[:bw, :] = True
+        ring_mask[-bw:, :] = True
+        ring_mask[:, :bw] = True
+        ring_mask[:, -bw:] = True
+        ring_h = hsv[:, sy0:sy1, sx0:sx1][:, ring_mask]
+        gold_w = (
+            (ring_h[..., 0] >= 12)
+            & (ring_h[..., 0] <= 40)
+            & (ring_h[..., 1] >= 45)
+            & (ring_h[..., 2] >= 160)
+        ).mean(axis=1)
+        ring_v = ring_h[..., 2].mean(axis=1)
+
+        z_hsv = hsv[:, iy0:iy1, ix0:ix1]
+        z_bgr = frames[:, iy0:iy1, ix0:ix1]
+        b_cd = np.empty(n_fr, dtype=np.float32)
+        v_clean = np.empty(n_fr, dtype=np.float32)
+        s_clean = np.empty(n_fr, dtype=np.float32)
+        cyan_oom = np.empty(n_fr, dtype=np.float32)
+        patches = np.empty((n_fr, 16, 16), dtype=np.float32)
+
+        for i in range(n_fr):
+            fr_h = z_hsv[i]
+            white_txt = (fr_h[..., 1] < 45) & (fr_h[..., 2] > 185)
+            valid = ~white_txt
+            pix_h = fr_h[valid] if int(valid.sum()) >= 10 else fr_h.reshape(-1, 3)
+            # Azul sólido característico del overlay de cooldown de LoL (excluye gota celeste sin maná y gris muerto)
+            b_cd[i] = float(
+                (
+                    (pix_h[:, 0] >= 96)
+                    & (pix_h[:, 0] <= 128)
+                    & (pix_h[:, 1] >= 75)
+                    & (pix_h[:, 2] >= 35)
+                    & (pix_h[:, 2] <= 168)
+                ).mean()
+            )
+            v_clean[i] = float(pix_h[:, 2].mean())
+            s_clean[i] = float(pix_h[:, 1].mean())
+            cyan_oom[i] = float(
+                ((pix_h[:, 0] >= 82) & (pix_h[:, 0] <= 97) & (pix_h[:, 1] >= 90) & (pix_h[:, 2] >= 145)).mean()
+            )
+            p_norm = _parche_normalizado(z_bgr[i], fr_h)
+            patches[i] = p_norm if p_norm is not None else 0.0
+
+        ultimo_t = -999.0
+        ultimo_tipo = "cast"
+        recast_orig = None
+        skip_recast_until = -1
+
+        for i in range(2, n_fr - 3):
+            t = i / FPS_ANALISIS
+            pre_cd_max = float(b_cd[max(0, i - 3):i].max())
+            pre_cd_mean = float(b_cd[i - 2:i].mean())
+            pre_v = float(v_clean[i - 2:i].mean())
+            pre_rv = float(ring_v[i - 2:i].mean())
+
+            # 1) Recast A / habilidad activa: borde dorado brillante en el perímetro
+            #    (directo como Sylas E1 / Akali W, o tras vuelo de proyectil como Akali E1 / Lee Sin Q1)
+            if i >= 3 and i >= skip_recast_until:
+                pre_gw_max = float(gold_w[i - 3:i].max())
+                post_gw_min = float(gold_w[i:i + 3].min())
+                post_rv = float(ring_v[i:i + 3].mean())
+                if (
+                    pre_gw_max <= 0.25
+                    and post_gw_min >= 0.34
+                    and post_rv >= 112.0
+                    and (post_rv - pre_rv) >= 16.0
+                ):
+                    cast_i = None
+                    if pre_cd_max <= 0.48 and pre_v >= 90.0:
+                        cast_i = i
+                    elif pre_cd_max <= 0.20 and pre_v < 70.0:
+                        # Proyectil en vuelo: retroceder al último instante en que el ícono estaba listo
+                        for j in range(i - 1, max(1, i - 14), -1):
+                            if b_cd[j - 1] <= 0.48 and v_clean[j - 1] >= 88.0 and gold_w[j - 1] <= 0.25:
+                                cast_i = j
+                                break
+                    if cast_i is not None:
+                        t_c = cast_i / FPS_ANALISIS
+                        if t_c - ultimo_t >= DEBOUNCE_RECAST_S:
+                            icono = frames[max(0, cast_i - 2), sy0:sy1, sx0:sx1].copy()
+                            casts.append({"t": round(t_c, 2), "tecla": tecla, "icono": icono, "tipo": "recast"})
+                            ultimo_t = t_c
+                            ultimo_tipo = "recast"
+                            recast_orig = patches[max(0, cast_i - 3):cast_i].mean(axis=0)
+                            skip_recast_until = i + 5
+                            continue
+
+            # 2) Cast normal: lista (brillante, sin CD) -> cooldown azul sólido de LoL (sin borde dorado de recast)
+            post_cd_min = float(b_cd[i:i + 3].min())
+            post_cd_mean = float(b_cd[i:i + 3].mean())
+            post_v = float(v_clean[i:i + 3].mean())
+            post_gw_mean = float(gold_w[i:i + 3].mean())
+            if (
+                pre_cd_max <= 0.48
+                and pre_v >= 90.0
+                and post_cd_min >= 0.65
+                and (post_cd_mean - pre_cd_mean) >= 0.35
+                and post_gw_mean < 0.25
+                and (pre_v - post_v >= 12.0 or pre_rv >= 82.0)
+            ):
+                deb_req = DEBOUNCE_RECAST_S if ultimo_tipo == "recast" else DEBOUNCE_S
+                if t - ultimo_t >= deb_req:
+                    icono = frames[max(0, i - 2), sy0:sy1, sx0:sx1].copy()
+                    casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": "cast"})
+                    ultimo_t = t
+                    ultimo_tipo = "cast"
+                    recast_orig = None
+                    skip_recast_until = i + 3
                     continue
-                salto_azul = (blue_cd[i:i + min_cd].mean() - blue_cd[i - min_lista:i].mean()) >= 0.30
-                caida_v = (v_mean[i - min_lista:i].mean() - v_mean[i:i + min_cd].mean()) >= max(20.0, v_ready_ref * 0.28)
-                if not (salto_azul or caida_v):
-                    continue
-                t = i / FPS_ANALISIS
-                if t - ultimo >= DEBOUNCE_S:
-                    icono = frames[max(0, i - 2), sy:sy + sh, sx:sx + sw].copy()
-                    casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono})
-                    ultimo = t
+
+            # 3) Recast B: robo de ulti / cambio estructural de dibujo sin borde dorado completo (ej. Sylas R1 -> ulti robada)
+            if i >= 3 and i + 5 <= n_fr and i >= skip_recast_until:
+                if (
+                    pre_cd_max <= 0.45
+                    and pre_v >= 95.0
+                    and float(b_cd[i + 2:i + 5].max()) <= 0.35
+                    and float(v_clean[i + 2:i + 5].mean()) >= 100.0
+                    and float(cyan_oom[i + 2:i + 5].max()) < 0.50
+                    and float(s_clean[i + 2:i + 5].mean()) >= 50.0
+                    and float(s_clean[i - 3:i].mean()) >= 50.0
+                ):
+                    p_prev = patches[i - 3:i].mean(axis=0)
+                    p_post = patches[i + 2:i + 5].mean(axis=0)
+                    pre_stab = float(np.abs(patches[i - 3:i] - p_prev).mean())
+                    post_stab = float(np.abs(patches[i + 2:i + 5] - p_post).mean())
+                    cdiff = float(np.abs(p_post - p_prev).mean())
+                    corr = _correlacion_parches(p_prev, p_post)
+                    if pre_stab < 12.0 and post_stab < 14.0 and cdiff >= 32.0 and corr < 0.55:
+                        if recast_orig is not None and _correlacion_parches(p_post, recast_orig) > 0.78:
+                            # El recast expiró y volvió al icono original sin castearse
+                            recast_orig = None
+                            skip_recast_until = i + 5
+                            continue
+                        if t - ultimo_t >= DEBOUNCE_RECAST_S:
+                            icono = frames[max(0, i - 2), sy0:sy1, sx0:sx1].copy()
+                            casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": "recast"})
+                            ultimo_t = t
+                            ultimo_tipo = "recast"
+                            recast_orig = p_prev
+                            skip_recast_until = i + 5
+
     casts.sort(key=lambda c: c["t"])
     resultado = casts[:MAX_CASTS]
     if usar_cache and _cache_analisis is not None and clave is not None:
@@ -416,11 +738,19 @@ def planificar_layout_combo(
         if g_idx + 1 < len(grupos):
             next_t0 = max(0.0, float(grupos[g_idx + 1][0]["t"]) - pre_lead_s)
 
+        prev_t1 = 0.0
         for k, c in enumerate(grupo):
             t0 = max(0.0, float(c["t"]) - pre_lead_s)
-            t1 = max(t0 + badge_s, min(chunk_last_t0 + 1.15, t0 + combo_hold_max_s))
+            t1 = min(t0 + combo_hold_max_s, max(t0 + badge_s, min(chunk_last_t0 + 0.40, t0 + badge_s + 0.25)))
             if next_t0 is not None:
-                t1 = min(t1, max(t0 + 0.55, next_t0 - 0.12))
+                t1 = min(t1, max(t0 + 0.12, next_t0 - 0.05))
+            if k > 0 and t1 < prev_t1:
+                t1 = min(t0 + combo_hold_max_s, prev_t1)
+                if next_t0 is not None:
+                    t1 = min(t1, max(t0 + 0.12, next_t0 - 0.05))
+            if next_t0 is not None and t1 >= next_t0 - 0.02:
+                t1 = max(t0 + 0.08, next_t0 - 0.03)
+            prev_t1 = max(prev_t1, t1)
             x = x_ini + k * (ancho_badge + sep)
             plan.append({
                 **c,
@@ -546,13 +876,14 @@ def renderizar_casts_en_clip(
         t0 = float(c["t0"])
         t1 = float(c["t1"])
         dur_in = max(0.4, (t1 - t0) + 0.2)
-        fade_out_st = max(t0 + 0.08, t1 - 0.22)
+        fade_out_d = 0.12
+        fade_out_st = max(t0 + 0.04, t1 - fade_out_d)
         cmd += ["-itsoffset", f"{t0:.2f}", "-loop", "1", "-t", f"{dur_in:.2f}", "-i", str(png)]
         n += 1
         x = int(c["x"])
         out = "vout" if n == len(plan) else f"vh{n}"
         partes.append(
-            f"[{n}:v]format=rgba,fade=t=in:st={t0:.2f}:d=0.06:alpha=1,fade=t=out:st={fade_out_st:.2f}:d=0.22:alpha=1[hb{n}]"
+            f"[{n}:v]format=rgba,fade=t=in:st={t0:.2f}:d=0.02:alpha=1,fade=t=out:st={fade_out_st:.2f}:d={fade_out_d:.2f}:alpha=1[hb{n}]"
         )
         partes.append(f"[{last}][hb{n}]overlay={x}:{y_eff}:eof_action=pass:enable='between(t,{t0:.2f},{t1:.2f})':format=auto[{out}]")
         last = out
