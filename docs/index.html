@@ -63,6 +63,7 @@
       left: 50%;
       transform: translateX(-50%);
       width: 780px;
+      max-width: 100%;
       height: 460px;
       background: radial-gradient(ellipse at center, rgba(91, 91, 214, 0.18) 0%, rgba(91, 91, 214, 0) 70%);
       pointer-events: none;
@@ -135,17 +136,39 @@
     /* Hero */
     .hero {
       position: relative;
-      padding: 64px 0 48px;
-      text-align: center;
+      padding: 44px 0 36px;
+      text-align: left;
     }
     .hero > .container { position: relative; z-index: 1; }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.35fr) minmax(240px, 290px);
+      gap: 36px;
+      align-items: center;
+    }
+    .hero-copy { max-width: 660px; }
+    .hero-media {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .hero-media .media-box.after {
+      width: 100%;
+      max-width: 290px;
+      box-shadow: 0 24px 68px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(139, 133, 255, 0.25);
+    }
+    .hero-media-cap {
+      font-size: 11.5px;
+      color: var(--muted);
+      text-align: center;
+    }
     h1 {
-      font-size: clamp(36px, 6vw, 60px);
+      font-size: clamp(32px, 4.4vw, 54px);
       font-weight: 800;
       letter-spacing: -0.035em;
       line-height: 1.08;
-      max-width: 820px;
-      margin: 0 auto 20px;
+      margin: 0 0 16px;
     }
     .gradient-text {
       background: linear-gradient(135deg, #ededf2 35%, #b1a9ff 100%);
@@ -153,19 +176,20 @@
       -webkit-text-fill-color: transparent;
     }
     .hero-sub {
-      font-size: 17px;
+      font-size: 16.5px;
       color: var(--muted);
-      max-width: 640px;
-      margin: 0 auto 32px;
+      max-width: 560px;
+      margin: 0 0 26px;
     }
     .hero-actions {
       display: flex;
       align-items: center;
-      justify-content: center;
+      justify-content: flex-start;
       gap: 12px;
       flex-wrap: wrap;
       margin-bottom: 14px;
     }
+    .final-cta .hero-actions { justify-content: center; }
     .hero-note {
       font-size: 12.5px;
       color: #8e8e9e;
@@ -696,7 +720,15 @@
     .foot-links a:hover { color: var(--text); }
 
     @media (max-width: 880px) {
-      .compare-wrap { padding: 18px; margin-top: 32px; }
+      .hero { padding: 24px 0 28px; text-align: center; }
+      .hero-grid { grid-template-columns: 1fr; gap: 20px; }
+      .hero-copy { max-width: 100%; }
+      h1 { font-size: clamp(25px, 7vw, 33px); margin-bottom: 10px; }
+      .hero-sub { font-size: 14.5px; margin: 0 auto 18px; }
+      .hero-actions { justify-content: center; margin-bottom: 10px; }
+      .hero-note { font-size: 11.5px; }
+      .hero-media .media-box.after { max-width: 240px; }
+      .compare-wrap { padding: 18px; margin-top: 0; }
       .compare-grid { grid-template-columns: 1fr; }
       .compare-arrow { flex-direction: row; padding: 4px 0; }
       .compare-arrow-circle { transform: rotate(90deg); }
@@ -721,10 +753,10 @@
       </a>
       <nav class="nav-links">
         <a href="#comparativa">Antes / Después</a>
-        <a href="#ejemplos">Shorts</a>
+        <a href="#como-funciona">Cómo se usa</a>
+        <a href="#juegos">Juegos</a>
         <a href="#videos-largos">Videos Largos</a>
         <a href="#capturas">La app</a>
-        <a href="#juegos">Juegos</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -738,29 +770,58 @@
     <section class="hero">
       <div class="hero-glow"></div>
       <div class="container">
-        <h1>
-          <span class="gradient-text">Tu stream de 3 horas, convertido en Shorts</span> listos para subir.
-        </h1>
-        <p class="hero-sub">
-          Kira Clips encuentra tus jugadas en LoL, Valorant y TFT, las pasa a vertical con tu cámara y les pone subtítulos. Corre en tu PC con tu propia API key gratuita.
-        </p>
-        <div class="hero-actions">
-          <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip">
-            Descargar gratis para Windows
-          </a>
-          <a class="btn btn-secondary" href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">
-            Ver código en GitHub
-          </a>
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <h1>
+              <span class="gradient-text">Tu stream de 3 horas, convertido en Shorts</span> listos para subir.
+            </h1>
+            <p class="hero-sub">
+              Encuentra tus mejores jugadas, las pasa a vertical con tu cámara y les pone subtítulos. Gratis, para LoL, Valorant, TFT y otros juegos.
+            </p>
+            <div class="hero-actions">
+              <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip">
+                Descargar gratis para Windows
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">
+                Ver código en GitHub
+              </a>
+            </div>
+            <div class="hero-note">
+              <a href="https://github.com/dylangig/kira-clips/releases/latest" target="_blank" rel="noopener">v4.6.9</a> · ~473 MB (FFmpeg incluido · voz Whisper al primer uso) · Windows 10 / 11 · No inyecta ni lee memoria del juego
+            </div>
+            <div class="hero-note" style="margin-top:6px; color:#8b8b96;">
+              Tu video completo no se envía a la IA; solo el audio, texto o capturas necesarias.
+            </div>
+          </div>
+
+          <div class="hero-media">
+            <div class="media-box after" id="hero-video-box" title="Clic para activar o silenciar el audio">
+              <video
+                id="vid-hero"
+                src="assets/demo_habilidades.mp4"
+                poster="assets/demo_habilidades.jpg"
+                autoplay
+                loop
+                muted
+                playsinline
+              ></video>
+              <button type="button" class="sound-pill" id="btn-hero-sound">🔇 Activar sonido</button>
+            </div>
+            <span class="hero-media-cap">Clip real generado en 9:16 con webcam y habilidades Q/W/E/R</span>
+          </div>
         </div>
-        <div class="hero-note">
-          <a href="https://github.com/dylangig/kira-clips/releases/latest" target="_blank" rel="noopener">v4.6.8</a> · ~484 MB (kira_clips.zip, FFmpeg incluido · modelo de voz Whisper se descarga al primer uso) · Windows 10 / 11 · No inyecta ni lee memoria del juego
-        </div>
-        <div class="hero-note" style="margin-top:6px; color:#8b8b96;">
-          Tu video completo no se envía a la IA; solo el audio, texto o capturas necesarias.
+      </div>
+    </section>
+
+    <section id="comparativa">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Antes y después</div>
+          <h2>Del stream horizontal al Short listo para publicar</h2>
+          <p>Mismo instante de partida, recortado a vertical con tu cámara, subtítulos y audio real.</p>
         </div>
 
-        <!-- Comparativa visual Antes / Después inmediatamente debajo de los botones -->
-        <div class="compare-wrap" id="comparativa">
+        <div class="compare-wrap" style="margin-top:0;">
           <div class="compare-grid">
             <div class="compare-col">
               <div class="compare-head">
@@ -821,6 +882,61 @@
               <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-toggle">Pausar</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-restart">Reiniciar</button>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="como-funciona">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Cómo se usa</div>
+          <h2>De tu stream a clips listos en 3 pasos</h2>
+          <p>Sin suscripciones ni edición manual: vos elegís qué subir y el programa hace el trabajo pesado.</p>
+        </div>
+        <div class="grid-3">
+          <div class="card">
+            <span class="step-num">01</span>
+            <h3>Instalá y conectá la IA</h3>
+            <p>Descargá Kira Clips y pegá una clave gratuita de Google Gemini. La app te muestra dónde sacarla.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">02</span>
+            <h3>Elegí tu stream</h3>
+            <p>Pegá el link de Twitch o seleccioná tu grabación de OBS.</p>
+          </div>
+          <div class="card">
+            <span class="step-num">03</span>
+            <h3>Revisá y subí</h3>
+            <p>Elegí los clips que te gustan, ajustalos y publicalos.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="juegos">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Juegos compatibles</div>
+          <h2>Un solo programa para tus juegos</h2>
+          <p>Cambiá de juego en un clic desde la barra superior. Kira Clips recuerda tu encuadre y estilo para cada uno.</p>
+        </div>
+        <div class="grid-4">
+          <div class="card">
+            <h3>League of Legends</h3>
+            <p>Logger local de partidas, radar de cámara, badges de habilidades Q/W/E/R, zoom dinámico, montajes automáticos y videos largos con capítulos.</p>
+          </div>
+          <div class="card">
+            <h3>Valorant</h3>
+            <p>Picos de acción por audio, presets con Killfeed, avatares de Agentes y recorte automático de scoreboard (Tab).</p>
+          </div>
+          <div class="card">
+            <h3>Teamfight Tactics</h3>
+            <p>Encuadre limpio al tablero, vocabulario TFT y avatares de campeones para rolldowns y Top 1.</p>
+          </div>
+          <div class="card">
+            <h3>Cualquier juego</h3>
+            <p>Perfil genérico listo para shooters, variedad o reacciones — siempre sin inyectar ni leer memoria del juego.</p>
           </div>
         </div>
       </div>
@@ -1066,67 +1182,12 @@
       </div>
     </section>
 
-    <section id="como-funciona">
-      <div class="container">
-        <div class="sec-head">
-          <div class="sec-tag">Flujo de trabajo</div>
-          <h2>De un stream de 3 horas a clips listos en minutos</h2>
-          <p>Pensado para creadores y streamers que quieren consistencia diaria sin vivir adentro de un editor.</p>
-        </div>
-        <div class="grid-3">
-          <div class="card">
-            <span class="step-num">01</span>
-            <h3>Pegá tu VOD o grabación</h3>
-            <p>Compatible con links de Twitch, YouTube y grabaciones locales de OBS (720p, 1080p y 1440p).</p>
-          </div>
-          <div class="card">
-            <span class="step-num">02</span>
-            <h3>Kira Clips recorta y estiliza</h3>
-            <p>Genera clips 9:16 con tu encuadre, subtítulos con avatares, palabras clave resaltadas y sin tiempos muertos.</p>
-          </div>
-          <div class="card">
-            <span class="step-num">03</span>
-            <h3>Revisá y publicá</h3>
-            <p>Ajustá detalles en la Galería, generá miniaturas para Videos Largos y programá directo a YouTube y TikTok.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="juegos">
-      <div class="container">
-        <div class="sec-head">
-          <div class="sec-tag">Multi-juego</div>
-          <h2>Un solo workspace para tus juegos</h2>
-          <p>Cambiá de juego en un clic desde la barra superior. Kira Clips recuerda tu encuadre y estilo para cada uno.</p>
-        </div>
-        <div class="grid-4">
-          <div class="card">
-            <h3>League of Legends</h3>
-            <p>Logger local de partidas, radar de cámara, badges de habilidades Q/W/E/R, zoom dinámico, montajes automáticos y videos largos con capítulos.</p>
-          </div>
-          <div class="card">
-            <h3>Valorant</h3>
-            <p>Picos de acción por audio, presets con Killfeed, avatares de Agentes y recorte automático de scoreboard (Tab).</p>
-          </div>
-          <div class="card">
-            <h3>Teamfight Tactics</h3>
-            <p>Encuadre limpio al tablero, vocabulario TFT y avatares de campeones para rolldowns y Top 1.</p>
-          </div>
-          <div class="card">
-            <h3>Cualquier juego</h3>
-            <p>Perfil genérico listo para shooters, variedad o reacciones — siempre sin inyectar ni leer memoria del juego.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
     <section id="descarga">
       <div class="container">
         <div class="sec-head">
           <div class="sec-tag">Gratis para la comunidad</div>
           <h2>100% gratis en tu PC, sin letras chicas</h2>
-          <p>Usalo en tu computadora con tus propias API keys gratuitas (Gemini / Groq) y sin límites artificiales.</p>
+          <p>Usalo en tu computadora con tu clave gratuita de IA (Google Gemini o Groq) y sin límites artificiales.</p>
         </div>
         <div style="max-width: 460px; margin: 0 auto;">
           <div class="plan-card pro">
@@ -1134,7 +1195,7 @@
               <span class="chip vio">Disponible hoy · Windows</span>
               <h3 style="margin-top:12px; font-size:22px;">Kira Clips Local</h3>
               <div class="price">$0 <span>/ para siempre</span></div>
-              <p style="font-size:14px; color:var(--muted);">Todo el motor corriendo en tu PC con tus propias claves (BYOK).</p>
+              <p style="font-size:14px; color:var(--muted);">Todo el programa corriendo en tu PC con tu clave gratuita de IA.</p>
               <ul class="plan-list">
                 <li>LoL, Valorant, TFT y perfil genérico</li>
                 <li>Zoom dinámico, habilidades Q/W/E/R y montajes</li>
@@ -1160,7 +1221,7 @@
         <div class="faq-box">
           <div class="faq-item">
             <h3>¿Qué requisitos tiene mi PC y tengo que pagar por la IA?</h3>
-            <p>Funciona en <strong>Windows 10 / 11</strong> (64 bits). Puede procesar solo con CPU y acelera automáticamente si tenés GPU NVIDIA, AMD o Intel. Para el análisis usa tu propia API key (BYOK): el tier gratuito de <strong>Google Gemini</strong> o <strong>Groq</strong> alcanza para uso diario sin tarjeta.</p>
+            <p>Funciona en <strong>Windows 10 / 11</strong> (64 bits). Puede procesar solo con CPU y acelera automáticamente si tenés GPU NVIDIA, AMD o Intel. Para el análisis usa tu clave gratuita de IA: el nivel gratuito de <strong>Google Gemini</strong> o <strong>Groq</strong> alcanza para uso diario sin tarjeta.</p>
           </div>
           <div class="faq-item">
             <h3>¿Puedo usar Kira Clips si monetizo mi canal?</h3>
@@ -1186,7 +1247,7 @@
           <p>Descargalo gratis, pegá tu VOD o grabación local y sacá tus clips listos en minutos.</p>
           <div class="hero-actions" style="margin-bottom:0;">
             <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip">
-              Descargar gratis para Windows (v4.6.8)
+              Descargar gratis para Windows (v4.6.9)
             </a>
             <a class="btn btn-secondary" href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">
               Ver código en GitHub
@@ -1221,7 +1282,7 @@
         procesar: '<strong>Procesar VOD:</strong> pegá un link de Twitch o elegí una grabación local; el pipeline recorre Whisper, eventos del juego, IA y render FFmpeg en vivo.',
         largos: '<strong>Videos Largos y miniaturas:</strong> 7 estilos de portada 1280×720, texto arrastrable, Vista feed, buscador de ítems ES/EN y pack A/B/C para YouTube Studio.',
         publicador: '<strong>Publicador automático:</strong> conectá YouTube Shorts y TikTok, editá copy/hashtags por clip y dejá la cola programada con horarios automáticos.',
-        biblioteca: '<strong>Biblioteca de estilo:</strong> definí tu tono, guardá tus ganchos y frases de miniatura, y analizá portadas y títulos de canales referentes con IA.'
+        biblioteca: '<strong>Biblioteca de estilo:</strong> definí tu tono, guardá tus propios ganchos, cierres y frases de miniatura para que la IA escriba con tu voz.'
       };
       const tabs = document.querySelectorAll('.showcase-tab');
       const shots = document.querySelectorAll('.showcase-shot');
@@ -1241,6 +1302,20 @@
           if (desc && captions[key]) desc.innerHTML = captions[key];
         });
       });
+
+      const vHero = document.getElementById('vid-hero');
+      const heroBox = document.getElementById('hero-video-box');
+      const btnHeroSound = document.getElementById('btn-hero-sound');
+      if (vHero) {
+        const toggleHeroSound = function (ev) {
+          if (ev) ev.stopPropagation();
+          vHero.muted = !vHero.muted;
+          if (!vHero.muted && vHero.paused) vHero.play();
+          if (btnHeroSound) btnHeroSound.textContent = vHero.muted ? '🔇 Activar sonido' : '🔊 Sonido activo';
+        };
+        if (btnHeroSound) btnHeroSound.addEventListener('click', toggleHeroSound);
+        if (heroBox) heroBox.addEventListener('click', toggleHeroSound);
+      }
 
       const vBefore = document.getElementById('vid-before');
       const vAfter = document.getElementById('vid-after');

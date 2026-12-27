@@ -2993,14 +2993,15 @@ def construir_vista_publicador(ctx: dict) -> dict:
                                 pub_texto_portada,
                                 pub_campeon,
                                 ft.Row([pub_descripcion, pub_caption], spacing=10, expand=True),
+                                ft.Row([pub_comentario_yt], spacing=8),
                                 ft.Row(
                                     [
-                                        pub_comentario_yt,
                                         btn_sugerir_comentario,
                                         btn_copiar_comentario,
                                         pub_comentar_yt,
                                     ],
                                     spacing=8,
+                                    wrap=True,
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
                                 pub_opciones_row,

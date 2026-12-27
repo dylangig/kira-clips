@@ -144,7 +144,7 @@ def test_retencion_keyword_highlight_barra_progreso_y_micro_zoom(tmp_path: Path)
 
     # 2) Filtro barra de progreso y micro-zoom
     fb = render_graficos.construir_filtro_barra_progreso(18.5, "#FACC15")
-    assert "drawbox=" in fb and "0xFACC15" in fb and "18.500" in fb
+    assert "drawbox=" in fb and "overlay=" in fb and "0xFACC15" in fb and "18.500" in fb
 
     fz = render_graficos.construir_filtro_micro_zoom(9.0, 18.5, factor=1.15)
     assert fz is not None and "between(t,8.65,9.85)" in fz and "1.15" in fz
@@ -184,6 +184,57 @@ def test_onboarding_condicion_y_construccion(monkeypatch):
     assert onboarding.debe_mostrar_novedades({"ultima_version_vista": "4.6.1"}, "4.6.1") is False
     dlg_nov = onboarding.abrir_dialogo_novedades(p, cfg, "4.6.1", lambda _c: None)
     assert dlg_nov is not None and getattr(p, "dlg", None) is dlg_nov
+
+
+def test_barra_progreso_ffmpeg_avanza_con_el_tiempo(tmp_path: Path):
+    import os
+    import shutil
+    import subprocess
+    import pytest
+
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        cand = Path(__file__).resolve().parents[2] / "App" / "ffmpeg.exe"
+        ffmpeg_bin = str(cand) if cand.is_file() else None
+    if not ffmpeg_bin:
+        pytest.skip("ffmpeg no disponible")
+
+    dur = 4.0
+    filtro = render_graficos.construir_filtro_barra_progreso(dur, "#FF0000")
+    out_mp4 = tmp_path / "barra.mp4"
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    cmd = [
+        ffmpeg_bin, "-y",
+        "-f", "lavfi", "-i", f"color=c=0x102040:s=200x100:r=10:d={dur}",
+        "-filter_complex", f"[0:v]{filtro}[vout]",
+        "-map", "[vout]",
+        "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+        str(out_mp4),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, creationflags=flags)
+    assert r.returncode == 0, r.stderr
+
+    def _es_rojo(t_s: float, x_px: int) -> bool:
+        png = tmp_path / f"f_{t_s:.1f}.png"
+        subprocess.run(
+            [ffmpeg_bin, "-y", "-ss", str(t_s), "-i", str(out_mp4), "-frames:v", "1", str(png)],
+            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags,
+        )
+        with Image.open(png) as im:
+            r_c, g_c, b_c = im.convert("RGB").getpixel((x_px, 92))
+        return r_c > 170 and g_c < 80 and b_c < 80
+
+    # Inicio (~10%): rojo en x=8, NO rojo en x=100 ni x=170 (antes salia 100% llena desde t=0)
+    assert _es_rojo(0.4, 8) is True
+    assert _es_rojo(0.4, 100) is False
+    assert _es_rojo(0.4, 170) is False
+    # Mitad (~50%): rojo en x=50, NO rojo en x=170
+    assert _es_rojo(2.0, 50) is True
+    assert _es_rojo(2.0, 170) is False
+    # Final (~95%): rojo en x=50 y x=170
+    assert _es_rojo(3.8, 50) is True
+    assert _es_rojo(3.8, 170) is True
+
 
 
 

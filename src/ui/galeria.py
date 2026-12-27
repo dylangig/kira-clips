@@ -2256,10 +2256,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
     def _etiqueta_orden_galeria() -> str:
         m = _orden_galeria.get("modo", "asc")
         if m == "desc":
-            return "Último → 1°"
+            return "Último a 1°"
         if m == "reciente":
             return "Recientes"
-        return "1° → Último"
+        return "1° a Último"
 
     def _cambiar_orden_galeria(e=None) -> None:
         ciclo = ("asc", "desc", "reciente")

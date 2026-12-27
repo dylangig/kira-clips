@@ -3418,9 +3418,9 @@ def actualizar_preview_portada(contenedor=None, portada_path=None, placeholder=N
         path = None
     try:
         if contenedor is not None and path is not None and path.exists() and path.stat().st_size > 0:
-            ruta_temp = _preparar_preview_portada_temp(path)
+            src_img = path.read_bytes() if (page is not None and bool(getattr(page, "web", False))) else _preparar_preview_portada_temp(path)
             contenedor.content = ft.Image(
-                src=ruta_temp,
+                src=src_img,
                 width=216,
                 height=384,
                 fit=ft.BoxFit.COVER,

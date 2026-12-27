@@ -1427,14 +1427,20 @@ def normalizar_estilo_texto(raw: Any = None) -> dict[str, Any]:
 
 
 def construir_filtro_barra_progreso(duracion_s: float, color_hex: str = "#C8AA6E") -> str:
-    """Devuelve filtro FFmpeg liviano de barra de progreso 0%->100% en el borde inferior."""
+    """Devuelve filtro FFmpeg liviano de barra de progreso 0%->100% en el borde inferior.
+
+    Nota: en FFmpeg `drawbox` la variable `t` significa grosor (thickness), NO tiempo;
+    por eso la barra animada usa `overlay=x='-W+W*min(1,max(0,t/dur))'` (donde `t` sí es tiempo).
+    """
     dur = max(1.0, float(duracion_s or 10.0))
     hx = str(color_hex or "#C8AA6E").strip().lstrip("#")
     if not re.match(r"^[0-9A-Fa-f]{6}$", hx):
         hx = "C8AA6E"
     return (
         f"drawbox=x=0:y=ih-12:w=iw:h=8:color=black@0.45:t=fill,"
-        f"drawbox=x=0:y=ih-12:w='iw*min(1,t/{dur:.3f})':h=8:color=0x{hx}@0.95:t=fill"
+        f"split=2[_bp_base][_bp_src];"
+        f"[_bp_src]crop=w=iw:h=8:x=0:y=0,drawbox=x=0:y=0:w=iw:h=8:color=0x{hx}@1.0:t=fill[_bp_bar];"
+        f"[_bp_base][_bp_bar]overlay=x='-W+W*min(1,max(0,t/{dur:.3f}))':y=H-12:shortest=1:format=auto"
     )
 
 

@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.8"
+APP_VERSION = "4.6.9"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.9": (
+        "Barra de progreso animada corregida y mejoras visuales en Publicador y Galería",
+        [
+            "Corregida la barra de progreso en el borde inferior de los clips: ahora avanza suavemente de 0 % a 100 % en sincronía con el video en vez de aparecer completa desde el inicio.",
+            "Publicador más limpio: el campo de primer comentario y la casilla 'Auto-comentar en YT' ahora se muestran completos sin cortarse.",
+            "Corregido el texto del botón de orden en Galería ('1° a Último') para evitar símbolos raros en Windows.",
+        ],
+    ),
     "4.6.8": (
         "Creador de miniaturas renovado: 7 plantillas, texto arrastrable y búsqueda bilingüe",
         [
@@ -101,6 +109,24 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.9": {
+        "fecha": "26 de diciembre de 2026",
+        "nuevas": [],
+        "corregido": [
+            (
+                "Barra de progreso en clips ahora avanza de 0 % a 100 %.",
+                "Se reemplazó el filtro drawbox (donde 't' en FFmpeg era grosor y dejaba la barra llena desde el segundo 0) por un overlay animado por tiempo real del clip.",
+            ),
+            (
+                "Corregido el recorte de 'Auto-comentar en YT' en el Publicador.",
+                "El campo de primer comentario ahora tiene su propia fila y los controles inferiores se acomodan sin cortarse en pantallas medianas.",
+            ),
+            (
+                "Corregido el carácter faltante en el selector de orden de Galería.",
+                "El botón ahora muestra '1° a Último' / 'Último a 1°' sin recuadros vacíos.",
+            ),
+        ],
+    },
     "4.6.8": {
         "fecha": "26 de diciembre de 2026",
         "nuevas": [
