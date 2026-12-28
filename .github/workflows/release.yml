@@ -70,9 +70,12 @@ jobs:
           if (-not (Test-Path "dist\motor.exe")) { throw "Falta dist\motor.exe" }
 
       - name: Package kira_clips.zip for updater
+        id: pkg
         shell: pwsh
         run: |
           @'
+          import hashlib
+          import os
           import zipfile
           from pathlib import Path
 
@@ -89,8 +92,19 @@ jobs:
                       arcname = (Path("ClipsLoL") / item.relative_to(clipslol_dir)).as_posix()
                       zf.write(item, arcname=arcname)
 
-          size_mb = zip_path.stat().st_size / (1024 * 1024)
-          print(f"Generado {zip_path} ({size_mb:.1f} MB)")
+          size_mb = int(round(zip_path.stat().st_size / (1024 * 1024)))
+          h = hashlib.sha256()
+          with zip_path.open("rb") as f:
+              for chunk in iter(lambda: f.read(1024 * 1024), b""):
+                  h.update(chunk)
+          sha256_hex = h.hexdigest().upper()
+          print(f"Generado {zip_path} ({size_mb} MB) SHA-256={sha256_hex}")
+
+          gh_out = os.environ.get("GITHUB_OUTPUT")
+          if gh_out:
+              with open(gh_out, "a", encoding="utf-8") as out:
+                  out.write(f"sha256={sha256_hex}\n")
+                  out.write(f"size_mb={size_mb}\n")
           '@ | python -
 
       - name: Publish GitHub Release
@@ -98,3 +112,62 @@ jobs:
         with:
           files: kira_clips.zip
           generate_release_notes: true
+
+      - name: Sync docs/index.html on main
+        shell: pwsh
+        continue-on-error: true
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          ZIP_SHA256: ${{ steps.pkg.outputs.sha256 }}
+          ZIP_SIZE_MB: ${{ steps.pkg.outputs.size_mb }}
+        run: |
+          git checkout -- .
+          git fetch origin main
+          git checkout -B main origin/main
+
+          @'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"].strip()
+          if not tag.lower().startswith("v"):
+              tag = f"v{tag}"
+          sha256_hex = os.environ.get("ZIP_SHA256", "").strip().upper()
+          size_mb = os.environ.get("ZIP_SIZE_MB", "").strip()
+
+          html_path = Path("docs/index.html")
+          text = html_path.read_text(encoding="utf-8")
+
+          text = re.sub(
+              r'(<(?:a|span)\b[^>]*\bdata-release-version\b[^>]*>)[^<]*(</(?:a|span)>)',
+              rf'\g<1>{tag}\g<2>',
+              text,
+          )
+          if size_mb:
+              text = re.sub(
+                  r'(<span\b[^>]*\bdata-release-size\b[^>]*>)[^<]*(</span>)',
+                  rf'\g<1>~{size_mb} MB\g<2>',
+                  text,
+              )
+          if sha256_hex:
+              text = re.sub(
+                  r'(<code\b[^>]*\bdata-release-sha\b[^>]*>)[^<]*(</code>)',
+                  rf'\g<1>{sha256_hex}\g<2>',
+                  text,
+              )
+
+          html_path.write_text(text, encoding="utf-8")
+          print(f"Sincronizado docs/index.html con {tag}, ~{size_mb} MB, SHA-256={sha256_hex}")
+          '@ | python -
+
+          git diff --quiet docs/index.html
+          if ($LASTEXITCODE -ne 0) {
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add docs/index.html
+            git commit -m "docs: actualizar $env:TAG_NAME y SHA-256 en Pages [skip ci]"
+            git push origin main
+          } else {
+            Write-Host "docs/index.html ya estaba actualizado."
+          }

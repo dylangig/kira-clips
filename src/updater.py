@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.0"
+APP_VERSION = "4.7.1"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.1": (
+        "Recorte fino de barra KDA y vista previa 9:16 despejada en el Editor de Encuadre",
+        [
+            "Barra KDA redimensionable desde las 4 esquinas (ancho y alto independientes), con lupa ampliada y ajuste fino de 1 px (X, Y, Ancho y Alto) en el Editor de Encuadre.",
+            "Se quitó la barra divisoria azul sobre la vista previa 9:16 para ver la barra KDA sin obstrucciones; la altura de cámara se controla desde el slider inferior.",
+            "Aplicar y Guardar en el Editor de Encuadre ahora guarda las coordenadas exactas en 1080p y activa automáticamente el encuadre personalizado en el render.",
+        ],
+    ),
     "4.7.0": (
         "Videos Largos mejorados, paleta completa, spells universales con recast y puntaje en Galería",
         [

@@ -1808,10 +1808,10 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
     sy = bh / 360.0
 
     def _crop_hd(box_d):
-        cx = int(box_d.get("left", box_d.get("x", 0)))
-        cy = int(box_d.get("top", box_d.get("y", 0)))
-        cw = max(1, int(box_d.get("width", box_d.get("w", 10))))
-        ch = max(1, int(box_d.get("height", box_d.get("h", 10))))
+        cx = float(box_d.get("left", box_d.get("x", 0)))
+        cy = float(box_d.get("top", box_d.get("y", 0)))
+        cw = max(1.0, float(box_d.get("width", box_d.get("w", 10))))
+        ch = max(1.0, float(box_d.get("height", box_d.get("h", 10))))
         x0 = max(0, min(bw - 1, int(round(cx * sx))))
         y0 = max(0, min(bh - 1, int(round(cy * sy))))
         x1 = max(x0 + 1, min(bw, int(round((cx + cw) * sx))))
@@ -1994,6 +1994,53 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+def _renderizar_recorte_kda_base64(src_b64, kda_1080, alto_px=34, max_ancho_px=300):
+    """Recorta la barra KDA en coordenadas exactas 1920x1080 y la escala para inspección visual."""
+    if not TIENE_PIL or PILImage is None or not src_b64 or not isinstance(kda_1080, dict):
+        return None
+    try:
+        base = PILImage.open(io.BytesIO(base64.b64decode(src_b64))).convert("RGB")
+    except Exception:
+        return None
+    bw, bh = base.size
+    if bw < 2 or bh < 2:
+        return None
+    sx = bw / 1920.0
+    sy = bh / 1080.0
+    try:
+        kx = float(kda_1080.get("x", 1535))
+        ky = float(kda_1080.get("y", 4))
+        kw = max(1.0, float(kda_1080.get("w", kda_1080.get("ancho", 372))))
+        kh = max(1.0, float(kda_1080.get("h", kda_1080.get("alto", 22))))
+    except (TypeError, ValueError):
+        return None
+    x0 = max(0, min(bw - 1, int(round(kx * sx))))
+    y0 = max(0, min(bh - 1, int(round(ky * sy))))
+    x1 = max(x0 + 1, min(bw, int(round((kx + kw) * sx))))
+    y1 = max(y0 + 1, min(bh, int(round((ky + kh) * sy))))
+    crop = base.crop((x0, y0, x1, y1))
+    cw, ch = crop.size
+    if cw <= 0 or ch <= 0:
+        return None
+    try:
+        th = max(12, int(alto_px))
+        mw = max(40, int(max_ancho_px))
+    except (TypeError, ValueError):
+        th, mw = 34, 300
+    esc = min(float(th) / float(ch), float(mw) / float(cw))
+    nw = max(1, int(round(cw * esc)))
+    nh = max(1, int(round(ch * esc)))
+    try:
+        resample = getattr(PILImage, "Resampling", None)
+        lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
+    except Exception:
+        lanczos = 1
+    out = crop.resize((nw, nh), lanczos)
+    buf = io.BytesIO()
+    out.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
+
+
 def _extraer_delta_arrastre(e):
     """Extrae (dx, dy) de un evento de arrastre, compatible con Flet 0.80+ y anteriores.
 
@@ -2033,7 +2080,8 @@ class ControladorDiagramaEncuadre:
                  gameplay_aspect=None, aspecto_gameplay=None,
                  alto_gameplay=None, capa_activa=None, active_layer=None,
                  on_finalizar=None, corner_radius=14.0,
-                 bloquear_resize_kda=False, umbral_movimiento=0.0, **kwargs):
+                 bloquear_resize_kda=False, umbral_movimiento=0.0,
+                 kda_resize_libre=False, **kwargs):
         if aspecto_gameplay is not None:
             gameplay_aspect = aspecto_gameplay
         if alto_gameplay is not None:
@@ -2130,6 +2178,7 @@ class ControladorDiagramaEncuadre:
         self._sign_y = 1
         self.corner_radius = float(corner_radius)
         self.bloquear_resize_kda = bool(bloquear_resize_kda)
+        self.kda_resize_libre = bool(kda_resize_libre)
         self.umbral_movimiento = max(0.0, float(umbral_movimiento))
         self._arrastre_confirmado = True
 
@@ -2195,6 +2244,8 @@ class ControladorDiagramaEncuadre:
         if key == "camara":
             return (112, 63)
         if key == "kda":
+            if self.kda_resize_libre:
+                return (40, 5)
             return (80, 14)
         if key == "gameplay":
             h = 140
@@ -2226,11 +2277,14 @@ class ControladorDiagramaEncuadre:
             if self.bloquear_resize_kda and key == "kda":
                 continue
             r = self.rects[key]
-            r_eff = (
-                self.corner_radius
-                if self.corner_radius <= 14.0
-                else min(self.corner_radius, max(12.0, min(r["w"], r["h"]) * 0.35))
-            )
+            if key == "kda" and self.kda_resize_libre:
+                r_eff = min(8.0, max(5.0, min(r["w"], r["h"]) * 0.45))
+            else:
+                r_eff = (
+                    self.corner_radius
+                    if self.corner_radius <= 14.0
+                    else min(self.corner_radius, max(12.0, min(r["w"], r["h"]) * 0.35))
+                )
             corners = [
                 (r["x"], r["y"]),
                 (r["x"] + r["w"], r["y"]),
@@ -2238,25 +2292,30 @@ class ControladorDiagramaEncuadre:
                 (r["x"] + r["w"], r["y"] + r["h"]),
             ]
             opp = (3, 2, 1, 0)
+            mejor_ci = None
+            mejor_d2 = r_eff ** 2
             for ci, (cx, cy) in enumerate(corners):
-                if (mx - cx) ** 2 + (my - cy) ** 2 <= r_eff ** 2:
-                    self.capa_activa = key
-                    self.active_layer = key
-                    self.layer = key
-                    self.modo = "resize"
-                    ax, ay = corners[opp[ci]]
-                    self._anchor = (float(ax), float(ay))
-                    self._aspect_ratio = (float(r["w"]) / float(r["h"])) if r["h"] else 1.0
-                    self._x0 = int(r["x"])
-                    self._y0 = int(r["y"])
-                    self._w0 = int(r["w"])
-                    self._h0 = int(r["h"])
-                    dragged = corners[ci]
-                    self._sign_x = 1 if dragged[0] > ax else (-1 if dragged[0] < ax else 1)
-                    self._sign_y = 1 if dragged[1] > ay else (-1 if dragged[1] < ay else 1)
-                    hit = True
-                    break
-            if hit:
+                d2 = (mx - cx) ** 2 + (my - cy) ** 2
+                if d2 <= mejor_d2:
+                    mejor_d2 = d2
+                    mejor_ci = ci
+            if mejor_ci is not None:
+                ci = mejor_ci
+                self.capa_activa = key
+                self.active_layer = key
+                self.layer = key
+                self.modo = "resize"
+                ax, ay = corners[opp[ci]]
+                self._anchor = (float(ax), float(ay))
+                self._aspect_ratio = (float(r["w"]) / float(r["h"])) if r["h"] else 1.0
+                self._x0 = int(r["x"])
+                self._y0 = int(r["y"])
+                self._w0 = int(r["w"])
+                self._h0 = int(r["h"])
+                dragged = corners[ci]
+                self._sign_x = 1 if dragged[0] > ax else (-1 if dragged[0] < ax else 1)
+                self._sign_y = 1 if dragged[1] > ay else (-1 if dragged[1] < ay else 1)
+                hit = True
                 break
 
         if hit:
@@ -2267,7 +2326,7 @@ class ControladorDiagramaEncuadre:
             if not self._visible(key):
                 continue
             r = self.rects[key]
-            pad_y = 6 if (key == "kda" and self.bloquear_resize_kda) else 0
+            pad_y = 6 if (key == "kda" and (self.bloquear_resize_kda or self.kda_resize_libre)) else 0
             if r["x"] <= mx <= r["x"] + r["w"] and (r["y"] - pad_y) <= my <= (r["y"] + r["h"] + pad_y):
                 self.capa_activa = key
                 self.active_layer = key
@@ -2316,20 +2375,9 @@ class ControladorDiagramaEncuadre:
             return
         if self.modo == "resize":
             ax, ay = self._anchor
-            aspect = self._aspect_ratio if self._aspect_ratio else 1.0
             min_w, min_h = self._min_size(key)
             desired_w = abs(mx - ax)
             desired_h = abs(my - ay)
-            if aspect and aspect > 0:
-                if (desired_w / aspect) >= desired_h:
-                    nw = int(round(desired_w))
-                    nh = int(round(nw / aspect))
-                else:
-                    nh = int(round(desired_h))
-                    nw = int(round(nh * aspect))
-            else:
-                nw = int(round(desired_w))
-                nh = int(round(desired_h))
 
             # límites por ancla
             if self._sign_x > 0:
@@ -2345,42 +2393,58 @@ class ControladorDiagramaEncuadre:
             if max_h < 1:
                 max_h = 1
 
-            # clamp bounds
-            if nw > max_w:
-                nw = max_w
-                if aspect:
-                    nh = int(round(nw / aspect))
-            if nh > max_h:
-                nh = max_h
-                if aspect:
-                    nw = int(round(nh * aspect))
+            if key == "kda" and self.kda_resize_libre:
+                nw = max(min_w, min(max_w, int(round(desired_w))))
+                nh = max(min_h, min(max_h, int(round(desired_h))))
+            else:
+                aspect = self._aspect_ratio if self._aspect_ratio else 1.0
+                if aspect and aspect > 0:
+                    if (desired_w / aspect) >= desired_h:
+                        nw = int(round(desired_w))
+                        nh = int(round(nw / aspect))
+                    else:
+                        nh = int(round(desired_h))
+                        nw = int(round(nh * aspect))
+                else:
+                    nw = int(round(desired_w))
+                    nh = int(round(desired_h))
+
+                # clamp bounds
                 if nw > max_w:
                     nw = max_w
                     if aspect:
                         nh = int(round(nw / aspect))
-            # min
-            if nw < min_w:
-                nw = min_w
-                if aspect:
-                    nh = int(round(nw / aspect))
-            if nh < min_h:
-                nh = min_h
-                if aspect:
-                    nw = int(round(nh * aspect))
-            # re-clamp bounds after min adjust
-            if nw > max_w:
-                nw = max_w
-                if aspect:
-                    nh = int(round(nw / aspect))
-            if nh > max_h:
-                nh = max_h
-                if aspect:
-                    nw = int(round(nh * aspect))
-            # re-enforce min
-            if nw < min_w:
-                nw = min_w
-            if nh < min_h:
-                nh = min_h
+                if nh > max_h:
+                    nh = max_h
+                    if aspect:
+                        nw = int(round(nh * aspect))
+                    if nw > max_w:
+                        nw = max_w
+                        if aspect:
+                            nh = int(round(nw / aspect))
+                # min
+                if nw < min_w:
+                    nw = min_w
+                    if aspect:
+                        nh = int(round(nw / aspect))
+                if nh < min_h:
+                    nh = min_h
+                    if aspect:
+                        nw = int(round(nh * aspect))
+                # re-clamp bounds after min adjust
+                if nw > max_w:
+                    nw = max_w
+                    if aspect:
+                        nh = int(round(nw / aspect))
+                if nh > max_h:
+                    nh = max_h
+                    if aspect:
+                        nw = int(round(nh * aspect))
+                # re-enforce min
+                if nw < min_w:
+                    nw = min_w
+                if nh < min_h:
+                    nh = min_h
 
             if self._sign_x > 0:
                 nl = int(ax)
@@ -2962,6 +3026,7 @@ def main(page: ft.Page) -> None:
             "ControladorDiagramaEncuadre": ControladorDiagramaEncuadre,
             "generar_imagen_ref_lol_base64": _generar_imagen_ref_lol_base64,
             "renderizar_preview_encuadre_base64": _renderizar_preview_encuadre_base64,
+            "renderizar_recorte_kda_base64": _renderizar_recorte_kda_base64,
             "seleccionar_imagen_nativa_windows": seleccionar_imagen_nativa_windows,
             "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
             "notificar_escritorio": notificar_escritorio,

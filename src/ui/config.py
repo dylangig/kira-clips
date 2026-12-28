@@ -79,6 +79,7 @@ def construir_vista_config(ctx: dict) -> dict:
     ControladorDiagramaEncuadre = ctx["ControladorDiagramaEncuadre"]
     generar_imagen_ref_lol_base64 = ctx["generar_imagen_ref_lol_base64"]
     renderizar_preview_encuadre_base64 = ctx["renderizar_preview_encuadre_base64"]
+    renderizar_recorte_kda_base64 = ctx.get("renderizar_recorte_kda_base64")
     seleccionar_imagen_nativa_windows = ctx["seleccionar_imagen_nativa_windows"]
     notificar_escritorio_fn = ctx.get("notificar_escritorio")
 
@@ -890,7 +891,7 @@ def construir_vista_config(ctx: dict) -> dict:
         resample = getattr(_I, "Resampling", None)
         lanczos = resample.LANCZOS if resample is not None else getattr(_I, "LANCZOS", 1)
         with _I.open(origen) as im_orig:
-            im_hd = im_orig.convert("RGB").resize((1280, 720), lanczos)
+            im_hd = im_orig.convert("RGB").resize((1920, 1080), lanczos)
             tmp_obs = ruta_obs.with_name(ruta_obs.name + ".tmp")
             im_hd.save(tmp_obs, format="PNG")
             os.replace(tmp_obs, ruta_obs)
@@ -950,14 +951,19 @@ def construir_vista_config(ctx: dict) -> dict:
                     return int(round(float(v) / 3.0))
                 except (TypeError, ValueError):
                     return d
+            def _d3f(v, d=0.0):
+                try:
+                    return float(v) / 3.0
+                except (TypeError, ValueError):
+                    return d
             cam = _cam_dict()
             kda = _kda_dict()
             gp = config.get("gameplay") if isinstance(config.get("gameplay"), dict) else {"x": 96, "y": 50, "w": 1728, "h": 972}
             boxes = {
                 "cam": {"left": _d3(cam.get("x", 2)), "top": _d3(cam.get("y", 795)),
                         "width": _d3(cam.get("w", cam.get("ancho", 471))), "height": _d3(cam.get("h", cam.get("alto", 277)))},
-                "kda": {"left": _d3(kda.get("x", 1535)), "top": _d3(kda.get("y", 4)),
-                        "width": _d3(kda.get("w", kda.get("ancho", 372))), "height": _d3(kda.get("h", kda.get("alto", 22)))},
+                "kda": {"left": _d3f(kda.get("x", 1535)), "top": _d3f(kda.get("y", 4)),
+                        "width": max(1.0, _d3f(kda.get("w", kda.get("ancho", 372)))), "height": max(1.0, _d3f(kda.get("h", kda.get("alto", 22))))},
                 "gp": {"left": _d3(gp.get("x", 96)), "top": _d3(gp.get("y", 50)),
                        "width": _d3(gp.get("w", gp.get("ancho", 1728))), "height": _d3(gp.get("h", gp.get("alto", 972)))},
             }
@@ -1124,14 +1130,20 @@ def construir_vista_config(ctx: dict) -> dict:
         except (TypeError, ValueError):
             return d
 
+    def _d3f_init(v, d=0.0):
+        try:
+            return float(v) / 3.0
+        except (TypeError, ValueError):
+            return d
+
     _cam0 = config.get("camara") if isinstance(config.get("camara"), dict) else {}
     _kda0 = config.get("kda") if isinstance(config.get("kda"), dict) else {}
     _gp0 = config.get("gameplay") if isinstance(config.get("gameplay"), dict) else {"x": 96, "y": 50, "w": 1728, "h": 972}
     _boxes_init = {
         "cam": {"left": _d3_init(_cam0.get("x", 2)), "top": _d3_init(_cam0.get("y", 795)),
                 "width": _d3_init(_cam0.get("w", _cam0.get("ancho", 471))), "height": _d3_init(_cam0.get("h", _cam0.get("alto", 277)))},
-        "kda": {"left": _d3_init(_kda0.get("x", 1535)), "top": _d3_init(_kda0.get("y", 4)),
-                "width": _d3_init(_kda0.get("w", _kda0.get("ancho", 372))), "height": _d3_init(_kda0.get("h", _kda0.get("alto", 22)))},
+        "kda": {"left": _d3f_init(_kda0.get("x", 1535)), "top": _d3f_init(_kda0.get("y", 4)),
+                "width": max(1.0, _d3f_init(_kda0.get("w", _kda0.get("ancho", 372)))), "height": max(1.0, _d3f_init(_kda0.get("h", _kda0.get("alto", 22))))},
         "gp": {"left": _d3_init(_gp0.get("x", 96)), "top": _d3_init(_gp0.get("y", 50)),
                "width": _d3_init(_gp0.get("w", _gp0.get("ancho", 1728))), "height": _d3_init(_gp0.get("h", _gp0.get("alto", 972)))},
     }
@@ -1262,11 +1274,19 @@ def construir_vista_config(ctx: dict) -> dict:
                     _cam_box_state["height"] = 90
             except Exception:
                 pass
+            def _clamp_kda_1080(d: dict) -> dict:
+                w = max(60, min(1920, int(round(float(d.get("w", d.get("ancho", 372)))))))
+                h = max(10, min(300, int(round(float(d.get("h", d.get("alto", 22)))))))
+                x = max(0, min(1920 - w, int(round(float(d.get("x", 1535))))))
+                y = max(0, min(1080 - h, int(round(float(d.get("y", 4))))))
+                return {"x": x, "y": y, "w": w, "h": h}
+
+            kda_px = _clamp_kda_1080(kda)
             box_state = {
                 "cam": _cam_box_state,
-                "kda": {"left": _to_preview_coord(kda.get("x", 1536)), "top": _to_preview_coord(kda.get("y", 3)),
-                        "width": max(80, _to_preview_coord(kda.get("w", kda.get("ancho", 372)))),
-                        "height": max(7, _to_preview_coord(kda.get("h", kda.get("alto", 21))))},
+                "kda": {"left": _to_preview_coord(kda_px["x"]), "top": _to_preview_coord(kda_px["y"]),
+                        "width": max(40, _to_preview_coord(kda_px["w"])),
+                        "height": max(5, _to_preview_coord(kda_px["h"]))},
                 "gp": {"left": _gp_left, "top": _gp_top,
                        "width": _gp_w, "height": _gp_h},
             }
@@ -1353,7 +1373,7 @@ def construir_vista_config(ctx: dict) -> dict:
             _BOX_NOMBRES = {"camara": "Cámara", "kda": "Barra KDA", "gameplay": "Gameplay"}
             _FILL_POR_CAJA = {
                 "cam": ft.Colors.with_opacity(0.10, "#E040FB"),
-                "kda": ft.Colors.with_opacity(0.12, "#F5B800"),
+                "kda": ft.Colors.with_opacity(0.06, "#F5B800"),
                 "gp": ft.Colors.with_opacity(0.06, "#00E5FF"),
             }
 
@@ -1369,8 +1389,8 @@ def construir_vista_config(ctx: dict) -> dict:
                 return ft.Container(
                     width=st["width"],
                     height=st["height"],
-                    border_radius=4,
-                    border=ft.Border.all(2, color),
+                    border_radius=(1 if key == "kda" else 4),
+                    border=ft.Border.all(1.5 if key == "kda" else 2, color),
                     bgcolor=_FILL_POR_CAJA.get(key, ft.Colors.with_opacity(0.08, color)),
                     left=st["left"],
                     top=st["top"],
@@ -1436,11 +1456,13 @@ def construir_vista_config(ctx: dict) -> dict:
                         w.top = max(0, min(360 - 90, int(w.top or 0)))
                         b.width = 160; b.height = 90
                     if "kda" in boxes:
+                        kda_px.update({"x": 1535, "y": 4, "w": 372, "h": 22})
                         w, b = boxes["kda"]
-                        w.width = 124; w.height = 7
-                        w.left = 512
-                        w.top = 1
-                        b.width = 124; b.height = 7
+                        w.left = _to_preview_coord(kda_px["x"])
+                        w.top = _to_preview_coord(kda_px["y"])
+                        w.width = max(40, _to_preview_coord(kda_px["w"]))
+                        w.height = max(5, _to_preview_coord(kda_px["h"]))
+                        b.width = w.width; b.height = w.height
                     if "gp" in boxes:
                         w, b = boxes["gp"]
                         _gp_h = 340
@@ -1487,7 +1509,8 @@ def construir_vista_config(ctx: dict) -> dict:
                 visible={"camara": "cam" in boxes, "kda": "kda" in boxes, "gameplay": "gp" in boxes},
                 capa_activa=("camara" if "cam" in boxes else ("kda" if "kda" in boxes else "gameplay")),
                 corner_radius=20.0,
-                bloquear_resize_kda=True,
+                bloquear_resize_kda=False,
+                kda_resize_libre=True,
                 umbral_movimiento=3.0,
             )
 
@@ -1510,6 +1533,89 @@ def construir_vista_config(ctx: dict) -> dict:
                         padding=ft.Padding.symmetric(horizontal=10, vertical=4),
                     )
 
+            kda_zoom_img = ft.Image(src=b"", height=34, fit=ft.BoxFit.CONTAIN, visible=False)
+            kda_fino_lbls = {
+                "x": ft.Text(str(kda_px["x"]), size=11, width=34, text_align=ft.TextAlign.CENTER, color=TEXT),
+                "y": ft.Text(str(kda_px["y"]), size=11, width=30, text_align=ft.TextAlign.CENTER, color=TEXT),
+                "w": ft.Text(str(kda_px["w"]), size=11, width=34, text_align=ft.TextAlign.CENTER, color=TEXT),
+                "h": ft.Text(str(kda_px["h"]), size=11, width=26, text_align=ft.TextAlign.CENTER, color=TEXT),
+            }
+
+            def _ajustar_kda_1px(campo_k: str, delta: int) -> None:
+                nuevo = dict(kda_px)
+                nuevo[campo_k] = int(nuevo[campo_k]) + int(delta)
+                kda_px.update(_clamp_kda_1080(nuevo))
+                if "kda" in boxes:
+                    rk = diagrama_ctrl.rects["kda"]
+                    rk["x"] = max(0, min(640 - 40, _to_preview_coord(kda_px["x"])))
+                    rk["y"] = max(0, min(360 - 5, _to_preview_coord(kda_px["y"])))
+                    rk["w"] = max(40, min(640 - rk["x"], _to_preview_coord(kda_px["w"])))
+                    rk["h"] = max(5, min(360 - rk["y"], _to_preview_coord(kda_px["h"])))
+                    rk["left"], rk["top"], rk["width"], rk["height"] = rk["x"], rk["y"], rk["w"], rk["h"]
+                _sync_boxes_from_ctrl()
+                _render_preview()
+
+            def _mk_kda_stepper(titulo_k: str, campo_k: str):
+                def _btn_step(txt_s: str, delta_s: int):
+                    return ft.Container(
+                        width=20,
+                        height=20,
+                        border_radius=5,
+                        bgcolor=SURFACE,
+                        border=ft.Border.all(1, BORDER),
+                        alignment=ft.Alignment.CENTER,
+                        ink=True,
+                        on_click=lambda _e, ck=campo_k, dl=delta_s: _ajustar_kda_1px(ck, dl),
+                        content=ft.Text(txt_s, size=11, weight=ft.FontWeight.BOLD, color=TEXT),
+                    )
+                return ft.Row(
+                    [
+                        ft.Text(titulo_k, size=10.5, color=MUTED),
+                        _btn_step("−", -1),
+                        kda_fino_lbls[campo_k],
+                        _btn_step("+", 1),
+                    ],
+                    spacing=2,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+
+            panel_kda_fino = ft.Container(
+                visible=False,
+                width=640,
+                bgcolor=SURFACE_ALT,
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.45, "#F5B800")),
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                content=ft.Row(
+                    [
+                        ft.Container(
+                            width=210,
+                            height=40,
+                            bgcolor=CONSOLA_BG,
+                            border=ft.Border.all(1, BORDER),
+                            border_radius=6,
+                            alignment=ft.Alignment.CENTER,
+                            padding=ft.Padding.symmetric(horizontal=4, vertical=2),
+                            content=kda_zoom_img,
+                        ),
+                        ft.Row(
+                            [
+                                _mk_kda_stepper("X", "x"),
+                                _mk_kda_stepper("Y", "y"),
+                                _mk_kda_stepper("An", "w"),
+                                _mk_kda_stepper("Al", "h"),
+                            ],
+                            spacing=8,
+                            tight=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
             def _sync_boxes_from_ctrl():
                 _active_ck = diagrama_ctrl.capa_activa
                 _active_gk = _REV_MAP.get(_active_ck, "")
@@ -1522,36 +1628,51 @@ def construir_vista_config(ctx: dict) -> dict:
                     rx, ry, rw, rh = int(_r["x"]), int(_r["y"]), int(_r["w"]), int(_r["h"])
                     _w.left, _w.top, _w.width, _w.height = rx, ry, rw, rh
                     _b.width, _b.height = rw, rh
-                    _b.border = ft.Border.all(2.5 if _ck == _active_ck else 1.5, _col)
+                    if _gk == "kda":
+                        _b.border = ft.Border.all(1.5 if _ck == _active_ck else 1.0, _col)
+                    else:
+                        _b.border = ft.Border.all(2.5 if _ck == _active_ck else 1.5, _col)
                     _t = tags.get(_gk)
                     if _t is not None:
                         _t.left = max(2, min(640 - 66, rx))
                         _t.top = (ry - 16) if ry >= 18 else min(360 - 16, ry + rh + 2)
-                if _active_gk in boxes and _active_gk != "kda":
+                if _active_gk in boxes:
                     _ra = diagrama_ctrl.rects[_active_ck]
                     ax, ay, aw, ah = int(_ra["x"]), int(_ra["y"]), int(_ra["w"]), int(_ra["h"])
                     _col_a = _BOX_COLORS[_active_gk]
+                    _hd_sz = 8 if _active_gk == "kda" else 12
+                    _hd_off = _hd_sz // 2
+                    _hd_rad = 2 if _active_gk == "kda" else 3
                     esquinas = ((ax, ay), (ax + aw, ay), (ax, ay + ah), (ax + aw, ay + ah))
                     for _hd, (_ex, _ey) in zip(handles_activos, esquinas):
-                        _hd.width = 12
-                        _hd.height = 12
-                        _hd.left = max(0, min(628, _ex - 6))
-                        _hd.top = max(0, min(348, _ey - 6))
-                        _hd.border = ft.Border.all(2, _col_a)
+                        _hd.width = _hd_sz
+                        _hd.height = _hd_sz
+                        _hd.border_radius = _hd_rad
+                        _hd.left = max(0, min(640 - _hd_sz, _ex - _hd_off))
+                        _hd.top = max(0, min(360 - _hd_sz, _ey - _hd_off))
+                        _hd.border = ft.Border.all(1.5 if _active_gk == "kda" else 2, _col_a)
                         _hd.visible = True
                 else:
                     for _hd in handles_activos:
                         _hd.visible = False
                 if _active_gk in boxes:
-                    _ra = diagrama_ctrl.rects[_active_ck]
-                    ax, ay, aw, ah = int(_ra["x"]), int(_ra["y"]), int(_ra["w"]), int(_ra["h"])
-                    hint_kda = "  (solo mover)" if _active_gk == "kda" else ""
-                    lbl_coords_modal.value = (
-                        f"{_BOX_NOMBRES.get(_active_ck, _active_ck)}{hint_kda}  ·  "
-                        f"X: {ax * 3}  Y: {ay * 3}  ·  {aw * 3}×{ah * 3} px"
-                    )
+                    if _active_gk == "kda":
+                        lbl_coords_modal.value = (
+                            f"Barra KDA  ·  X: {kda_px['x']}  Y: {kda_px['y']}  ·  "
+                            f"{kda_px['w']}×{kda_px['h']} px"
+                        )
+                    else:
+                        _ra = diagrama_ctrl.rects[_active_ck]
+                        ax, ay, aw, ah = int(_ra["x"]), int(_ra["y"]), int(_ra["w"]), int(_ra["h"])
+                        lbl_coords_modal.value = (
+                            f"{_BOX_NOMBRES.get(_active_ck, _active_ck)}  ·  "
+                            f"X: {ax * 3}  Y: {ay * 3}  ·  {aw * 3}×{ah * 3} px"
+                        )
                 else:
                     lbl_coords_modal.value = ""
+                panel_kda_fino.visible = (_active_gk == "kda" and "kda" in boxes)
+                for _fk in ("x", "y", "w", "h"):
+                    kda_fino_lbls[_fk].value = str(kda_px[_fk])
                 _pintar_pills_capa()
                 try:
                     left_stack.update()
@@ -1560,6 +1681,10 @@ def construir_vista_config(ctx: dict) -> dict:
                 try:
                     lbl_coords_modal.update()
                     layer_selector.update()
+                except Exception:
+                    pass
+                try:
+                    panel_kda_fino.update()
                 except Exception:
                     pass
 
@@ -1590,15 +1715,33 @@ def construir_vista_config(ctx: dict) -> dict:
                     _subir_capa_visual(_gk_hit)
                 _sync_boxes_from_ctrl()
 
+            def _sync_kda_px_desde_ctrl() -> None:
+                if diagrama_ctrl.capa_activa != "kda":
+                    return
+                if diagrama_ctrl.modo not in ("move", "resize"):
+                    return
+                if diagrama_ctrl.modo == "move" and not getattr(diagrama_ctrl, "_arrastre_confirmado", True):
+                    return
+                rk = diagrama_ctrl.rects["kda"]
+                kda_px.update(_clamp_kda_1080({
+                    "x": int(rk["x"]) * 3,
+                    "y": int(rk["y"]) * 3,
+                    "w": int(rk["w"]) * 3,
+                    "h": int(rk["h"]) * 3,
+                }))
+
             def _gd_pan_update(e):
                 lp = getattr(e, "local_position", None)
                 mx = 0.0 if lp is None else getattr(lp, "x", None)
                 my = 0.0 if lp is None else getattr(lp, "y", None)
                 diagrama_ctrl.actualizar_arrastre(0.0 if mx is None else mx, 0.0 if my is None else my)
+                _sync_kda_px_desde_ctrl()
                 _sync_boxes_from_ctrl()
 
             def _gd_pan_end(e):
+                _sync_kda_px_desde_ctrl()
                 diagrama_ctrl.finalizar_arrastre()
+                _sync_boxes_from_ctrl()
                 try:
                     _render_preview()
                 except Exception:
@@ -1625,26 +1768,14 @@ def construir_vista_config(ctx: dict) -> dict:
 
             right_img = ft.Image(
                 src=b"",
-                width=220,
-                height=392,
+                width=192,
+                height=342,
                 fit=ft.BoxFit.CONTAIN,
             )
-
-            # Barra divisoria arrastrable Cámara / Gameplay sobre la salida 9:16
-            def _top_divisor_px() -> int:
-                return max(4, min(374, int(round(392.0 * float(cam_out_state["alto"]) / 1920.0)) - 7))
-
-            divisor_drag_ref = {"start_y": 0.0, "alto0": int(cam_out_state["alto"])}
-
-            def _div_pan_start(e):
-                gp_pos = getattr(e, "global_position", None)
-                divisor_drag_ref["start_y"] = float(getattr(gp_pos, "y", 0.0) or 0.0) if gp_pos is not None else 0.0
-                divisor_drag_ref["alto0"] = int(cam_out_state["alto"])
 
             def _aplicar_altura_bloque(nuevo_alto: int, rerender: bool = True) -> None:
                 alt = max(420, min(860, int(round(nuevo_alto))))
                 cam_out_state["alto"] = alt
-                barra_divisor.top = _top_divisor_px()
                 sl_cam_alto.value = alt
                 lbl_cam_alto.value = f"Altura cámara: {int(round(alt * 100.0 / 1920.0))}%"
                 if bool(cam_switch.value):
@@ -1652,7 +1783,6 @@ def construir_vista_config(ctx: dict) -> dict:
                     diagrama_ctrl.actualizar_aspecto_gameplay(nuevo_asp)
                     _sync_boxes_from_ctrl()
                 try:
-                    barra_divisor.update()
                     sl_cam_alto.update()
                     lbl_cam_alto.update()
                 except Exception:
@@ -1660,68 +1790,15 @@ def construir_vista_config(ctx: dict) -> dict:
                 if rerender:
                     _render_preview()
 
-            def _div_pan_update(e):
-                gp_pos = getattr(e, "global_position", None)
-                cy = float(getattr(gp_pos, "y", 0.0) or 0.0) if gp_pos is not None else divisor_drag_ref["start_y"]
-                dy = cy - divisor_drag_ref["start_y"]
-                nuevo_alto = divisor_drag_ref["alto0"] + dy * (1920.0 / 392.0)
-                _aplicar_altura_bloque(int(round(nuevo_alto)), rerender=False)
-
-            def _div_pan_end(e):
-                _render_preview()
-
-            barra_divisor = ft.Container(
-                left=0,
-                top=_top_divisor_px(),
-                width=220,
-                height=14,
-                visible=bool(cam_switch.value),
-                tooltip="Arrastrá arriba o abajo para ajustar la división Cámara / Gameplay",
-                content=ft.GestureDetector(
-                    on_pan_start=_div_pan_start,
-                    on_pan_update=_div_pan_update,
-                    on_pan_end=_div_pan_end,
-                    mouse_cursor=ft.MouseCursor.RESIZE_UP_DOWN,
-                    content=ft.Stack(
-                        [
-                            ft.Container(
-                                top=6,
-                                left=0,
-                                right=0,
-                                height=2,
-                                bgcolor=ft.Colors.with_opacity(0.85, "#00E5FF"),
-                            ),
-                            ft.Container(
-                                top=1,
-                                left=91,
-                                width=38,
-                                height=12,
-                                border_radius=6,
-                                bgcolor="#141824",
-                                border=ft.Border.all(1.5, "#00E5FF"),
-                                alignment=ft.Alignment.CENTER,
-                                content=ft.Icon(ft.Icons.DRAG_HANDLE, size=10, color="#FFFFFF"),
-                            ),
-                        ],
-                        width=220,
-                        height=14,
-                    ),
-                ),
-            )
-
             right_phone_frame = ft.Container(
-                width=224,
-                height=398,
+                width=196,
+                height=348,
                 bgcolor=CONSOLA_BG,
                 border=ft.Border.all(2, BORDER),
-                border_radius=18,
+                border_radius=16,
                 clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
                 alignment=ft.Alignment.CENTER,
-                content=ft.Stack(
-                    [right_img, barra_divisor],
-                    width=220,
-                    height=392,
-                ),
+                content=right_img,
             )
 
             def _render_preview():
@@ -1729,12 +1806,20 @@ def construir_vista_config(ctx: dict) -> dict:
                     src_b64 = ref_state.get("b64_hd") or _obtener_ref_encuadre_hd_base64()
                     box_dict = {}
                     for key, (w, _b) in boxes.items():
-                        box_dict[key] = {
-                            "left": int(w.left or 0),
-                            "top": int(w.top or 0),
-                            "width": int(w.width or 10),
-                            "height": int(w.height or 10),
-                        }
+                        if key == "kda":
+                            box_dict[key] = {
+                                "left": float(kda_px["x"]) / 3.0,
+                                "top": float(kda_px["y"]) / 3.0,
+                                "width": float(kda_px["w"]) / 3.0,
+                                "height": float(kda_px["h"]) / 3.0,
+                            }
+                        else:
+                            box_dict[key] = {
+                                "left": int(w.left or 0),
+                                "top": int(w.top or 0),
+                                "width": int(w.width or 10),
+                                "height": int(w.height or 10),
+                            }
                     cl_mod = {
                         "camara_ancho_salida": int(cam_out_state["ancho"]),
                         "camara_alto_bloque": int(cam_out_state["alto"]),
@@ -1743,11 +1828,26 @@ def construir_vista_config(ctx: dict) -> dict:
                     }
                     b64o = renderizar_preview_encuadre_base64(
                         src_b64, box_dict, bool(cam_switch.value), bool(kda_switch.value),
-                        _wm_payload(), (220, 392), cam_layout=cl_mod,
+                        _wm_payload(), (240, 428), cam_layout=cl_mod,
                     )
                     if b64o:
                         right_img.src = base64.b64decode(b64o)
-                        right_img.update()
+                        try:
+                            right_img.update()
+                        except Exception:
+                            pass
+                    if "kda" in boxes and callable(renderizar_recorte_kda_base64):
+                        b64k = renderizar_recorte_kda_base64(src_b64, kda_px, alto_px=34, max_ancho_px=260)
+                        if b64k:
+                            kda_zoom_img.src = base64.b64decode(b64k)
+                            kda_zoom_img.visible = True
+                        else:
+                            kda_zoom_img.src = b""
+                            kda_zoom_img.visible = False
+                        try:
+                            kda_zoom_img.update()
+                        except Exception:
+                            pass
                 except Exception:
                     pass
 
@@ -1881,7 +1981,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 bgcolor=SURFACE_ALT,
                 border=ft.Border.all(1, BORDER),
                 border_radius=10,
-                padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
                 content=ft.Column(
                     [
                         ft.Row([lbl_cam_ancho, btn_llenar_ancho], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
@@ -1892,7 +1992,7 @@ def construir_vista_config(ctx: dict) -> dict:
                         sl_cam_blur,
                         bloque_kda_pos,
                     ],
-                    spacing=2,
+                    spacing=1,
                     tight=True,
                 ),
             )
@@ -1916,11 +2016,10 @@ def construir_vista_config(ctx: dict) -> dict:
                         cam_w.value = str(int((w.width or 0) * 3))
                         cam_h.value = str(int((w.height or 0) * 3))
                     if "kda" in boxes:
-                        w, _b = boxes["kda"]
-                        kda_x.value = str(int((w.left or 0) * 3))
-                        kda_y.value = str(int((w.top or 0) * 3))
-                        kda_w.value = str(int((w.width or 0) * 3))
-                        kda_h.value = str(int((w.height or 0) * 3))
+                        kda_x.value = str(int(kda_px["x"]))
+                        kda_y.value = str(int(kda_px["y"]))
+                        kda_w.value = str(int(kda_px["w"]))
+                        kda_h.value = str(int(kda_px["h"]))
                     if "gp" in boxes:
                         w, _b = boxes["gp"]
                         gp_dict = {"x": int((w.left or 0) * 3), "y": int((w.top or 0) * 3),
@@ -1928,6 +2027,13 @@ def construir_vista_config(ctx: dict) -> dict:
                         for k in ("ancho", "alto", "width", "height"):
                             gp_dict[k] = gp_dict["w"] if k in ("ancho", "width") else gp_dict["h"]
                         config["gameplay"] = gp_dict
+                    config["camara"] = _cam_dict()
+                    config["kda"] = _kda_dict()
+                    config["layout_preset"] = "Personalizado"
+                    config["preset_encuadre"] = "Personalizado"
+                    preset_dropdown.value = "Personalizado"
+                    for _f_en in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+                        _f_en.disabled = False
                     config["camara_ancho_salida"] = int(cam_out_state["ancho"])
                     config["camara_alto_bloque"] = int(cam_out_state["alto"])
                     config["camara_blur_fondo"] = int(cam_out_state["blur"])
@@ -1962,7 +2068,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 except Exception:
                     pass
 
-            for _gk_lbl, _txt_lbl in (("cam", "Cámara"), ("kda", "KDA (mover)"), ("gp", "Gameplay")):
+            for _gk_lbl, _txt_lbl in (("cam", "Cámara"), ("kda", "KDA"), ("gp", "Gameplay")):
                 layer_btns[_gk_lbl] = ft.Button(
                     height=30,
                     on_click=lambda _e, gk=_gk_lbl: _bring_to_front(gk),
@@ -2024,7 +2130,7 @@ def construir_vista_config(ctx: dict) -> dict:
                                         [
                                             ft.Text("Editor de Encuadre", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
                                             ft.Text(
-                                                "Arrastrá cualquier recuadro directo · Usá las esquinas en Cámara y Gameplay · Ajustá la cámara 9:16 a la derecha.",
+                                                "Arrastrá o redimensioná cualquier recuadro desde sus esquinas · Ajustá la cámara 9:16 y su altura abajo a la derecha.",
                                                 size=11.5,
                                                 color=MUTED,
                                             ),
@@ -2045,6 +2151,7 @@ def construir_vista_config(ctx: dict) -> dict:
                                             layer_selector,
                                             canvas_gd,
                                             lbl_coords_modal,
+                                            panel_kda_fino,
                                             ft.Row([btn_cargar, btn_quitar_captura, btn_reset], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                                         ],
                                         spacing=8,
@@ -2076,6 +2183,7 @@ def construir_vista_config(ctx: dict) -> dict:
                         ],
                         spacing=12,
                         tight=True,
+                        scroll=ft.ScrollMode.AUTO,
                     ),
                 ),
             )

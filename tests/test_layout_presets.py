@@ -476,3 +476,84 @@ def test_filtro_ffmpeg_kda_posiciones_en_corte_y_abajo_corte():
     assert ImageChops.difference(p_def, p_corte).getbbox() is not None
     assert ImageChops.difference(p_def, p_abajo).getbbox() is not None
     assert ImageChops.difference(p_corte, p_abajo).getbbox() is not None
+
+
+def test_controlador_kda_resize_libre_esquina_y_minimos():
+    ctrl = gui.ControladorDiagramaEncuadre(
+        visible={"camara": True, "kda": True, "gameplay": True},
+        corner_radius=20.0,
+        bloquear_resize_kda=False,
+        kda_resize_libre=True,
+        umbral_movimiento=3.0,
+    )
+    _set_rect(ctrl, "kda", 490, 20, 120, 7)
+
+    # Clic más cerca de la esquina inferior derecha: debe agrandar ancho y alto por separado
+    ctrl.iniciar_arrastre(610, 27)
+    assert ctrl.capa_activa == "kda"
+    assert ctrl.modo == "resize"
+    ctrl.actualizar_arrastre(630, 42)
+    assert ctrl.rects["kda"]["x"] == 490
+    assert ctrl.rects["kda"]["y"] == 20
+    assert ctrl.rects["kda"]["w"] == 140
+    assert ctrl.rects["kda"]["h"] == 22
+    ctrl.finalizar_arrastre()
+
+    # Arrastre hacia el ancla respeta mínimos independientes (40, 5)
+    ctrl.iniciar_arrastre(630, 42)
+    assert ctrl.modo == "resize"
+    ctrl.actualizar_arrastre(490, 20)
+    assert ctrl.rects["kda"]["w"] == 40
+    assert ctrl.rects["kda"]["h"] == 5
+    ctrl.finalizar_arrastre()
+
+    # Mover desde el interior con pad_y=6 (centro horizontal lejos de esquinas)
+    ctrl.iniciar_arrastre(510, 18)
+    assert ctrl.capa_activa == "kda"
+    assert ctrl.modo == "move"
+    ctrl.actualizar_arrastre(525, 30)
+    assert ctrl.rects["kda"]["x"] == 505
+    assert ctrl.rects["kda"]["y"] == 32
+    assert ctrl.rects["kda"]["w"] == 40
+    assert ctrl.rects["kda"]["h"] == 5
+
+
+def test_preview_kda_float_y_recorte_kda_1080():
+    from PIL import Image, ImageChops
+
+    # Imagen 1920x1080 con una franja blanca nítida de 2 px en y=10..11 dentro de la zona KDA
+    img = Image.new("RGB", (1920, 1080), (15, 20, 30))
+    for y in (10, 11):
+        for x in range(1540, 1890):
+            img.putpixel((x, y), (255, 220, 0))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    src_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    # _renderizar_preview_encuadre_base64 acepta coordenadas float (precisión 1 px en 1080p)
+    boxes_a = {
+        "cam": {"left": 10, "top": 260, "width": 160, "height": 90},
+        "kda": {"left": 1535 / 3.0, "top": 10 / 3.0, "width": 372 / 3.0, "height": 22 / 3.0},
+        "gp": {"left": 180, "top": 10, "width": 280, "height": 340},
+    }
+    boxes_b = dict(boxes_a)
+    boxes_b["kda"] = {"left": 1535 / 3.0, "top": 13 / 3.0, "width": 372 / 3.0, "height": 22 / 3.0}
+    b64_a = gui._renderizar_preview_encuadre_base64(
+        src_b64, boxes_a, True, True, (False, "Twitch", ""), (240, 428),
+    )
+    b64_b = gui._renderizar_preview_encuadre_base64(
+        src_b64, boxes_b, True, True, (False, "Twitch", ""), (240, 428),
+    )
+    assert b64_a and b64_b
+    im_a = Image.open(io.BytesIO(base64.b64decode(b64_a))).convert("RGB")
+    im_b = Image.open(io.BytesIO(base64.b64decode(b64_b))).convert("RGB")
+    assert ImageChops.difference(im_a, im_b).getbbox() is not None
+
+    # _renderizar_recorte_kda_base64 genera PNG válido que contiene la franja cuando y<=10
+    kda_in = gui._renderizar_recorte_kda_base64(src_b64, {"x": 1535, "y": 8, "w": 372, "h": 20}, alto_px=34, max_ancho_px=260)
+    kda_out = gui._renderizar_recorte_kda_base64(src_b64, {"x": 1535, "y": 14, "w": 372, "h": 20}, alto_px=34, max_ancho_px=260)
+    assert kda_in and kda_out
+    im_in = Image.open(io.BytesIO(base64.b64decode(kda_in))).convert("RGB")
+    im_out = Image.open(io.BytesIO(base64.b64decode(kda_out))).convert("RGB")
+    assert im_in.height <= 34 and im_in.width <= 260
+    assert ImageChops.difference(im_in, im_out).getbbox() is not None
