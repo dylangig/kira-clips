@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import webbrowser
 from pathlib import Path
 from typing import Any, Callable
@@ -17,6 +18,7 @@ from ui.tema import (
     MUTED,
     PRIMARY_BTN_BG,
     PRIMARY_BTN_TEXT,
+    RED,
     SURFACE,
     SURFACE_ALT,
     TEXT,
@@ -63,9 +65,30 @@ def abrir_asistente_bienvenida(
     guardar_config_fn: Callable[[dict[str, Any]], Any],
     aplicar_perfil_fn: Callable[[str, bool], Any] | None = None,
     log_fn: Callable[[str], Any] | None = None,
+    on_completado_fn: Callable[[], Any] | None = None,
+    dispatch_ui_fn: Callable[[Callable[..., Any]], Any] | None = None,
 ) -> ft.AlertDialog:
     """Abre el modal interactivo de bienvenida de 3 pasos (Juego -> API key gratis -> Estilo)."""
     import render_graficos as rg
+
+    def _run_ui(fn: Callable[[], Any]) -> None:
+        if callable(dispatch_ui_fn):
+            try:
+                dispatch_ui_fn(fn)
+                return
+            except Exception:
+                pass
+        try:
+            async def _coro():
+                fn()
+            page.run_task(_coro)
+            return
+        except Exception:
+            pass
+        try:
+            fn()
+        except Exception:
+            pass
 
     estado_w: dict[str, Any] = {
         "paso": 0,
@@ -132,20 +155,10 @@ def abrir_asistente_bienvenida(
         tight=True,
     )
 
-    # --- Paso 2: API key gratis (BYOK) ---
+    # --- Paso 2: API key gratis (1 proveedor principal + respaldo colapsado + prueba real en vivo) ---
     provs_ini = config.get("proveedores") if isinstance(config.get("proveedores"), dict) else {}
-    tf_groq = ft.TextField(
-        label="API Key de Groq (gratis y rápida — recomendada)",
-        value=str(provs_ini.get("groq") or ""),
-        password=True,
-        can_reveal_password=True,
-        dense=True,
-        filled=True,
-        fill_color=SURFACE_ALT,
-        border_radius=9,
-    )
     tf_gemini = ft.TextField(
-        label="API Key de Google Gemini (opcional / respaldo gratis)",
+        label="API Key de Google Gemini (gratis — recomendada)",
         value=str(provs_ini.get("gemini") or ""),
         password=True,
         can_reveal_password=True,
@@ -153,6 +166,28 @@ def abrir_asistente_bienvenida(
         filled=True,
         fill_color=SURFACE_ALT,
         border_radius=9,
+        expand=True,
+    )
+    lbl_estado_gemini = ft.Text(
+        "✓ Clave ya cargada" if str(provs_ini.get("gemini") or "").strip() else "",
+        size=11.5,
+        color=GREEN if str(provs_ini.get("gemini") or "").strip() else MUTED,
+    )
+    tf_groq = ft.TextField(
+        label="API Key de Groq (respaldo gratis, opcional)",
+        value=str(provs_ini.get("groq") or ""),
+        password=True,
+        can_reveal_password=True,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border_radius=9,
+        expand=True,
+    )
+    lbl_estado_groq = ft.Text(
+        "✓ Clave ya cargada" if str(provs_ini.get("groq") or "").strip() else "",
+        size=11.5,
+        color=GREEN if str(provs_ini.get("groq") or "").strip() else MUTED,
     )
 
     def _abrir_url_seguro(url: str) -> None:
@@ -161,37 +196,187 @@ def abrir_asistente_bienvenida(
         except Exception:
             pass
 
+    def _probar_y_guardar_clave(prov: str, tf_ctrl: ft.TextField, lbl_ctrl: ft.Text, btn_ctrl: ft.Button) -> None:
+        key = (tf_ctrl.value or "").strip()
+        if not key:
+            lbl_ctrl.value = "✗ Pegá tu API key primero"
+            lbl_ctrl.color = RED
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+
+        lbl_ctrl.value = "Verificando conexión…"
+        lbl_ctrl.color = GOLD
+        btn_ctrl.disabled = True
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker() -> None:
+            ok = False
+            motivo = "Error al verificar"
+            try:
+                import ia_clientes as _iac
+                ok, motivo = _iac.validar_api_key_proveedor(prov, key)
+            except Exception as ex:
+                ok, motivo = False, str(ex)[:100] or "Error al verificar"
+
+            def _ui() -> None:
+                btn_ctrl.disabled = False
+                if ok:
+                    provs = config.setdefault("proveedores", {})
+                    if not isinstance(provs, dict):
+                        provs = {}
+                        config["proveedores"] = provs
+                    provs[prov] = key
+                    try:
+                        guardar_config_fn(config)
+                    except Exception:
+                        pass
+                    if callable(on_completado_fn):
+                        try:
+                            on_completado_fn()
+                        except Exception:
+                            pass
+                    lbl_ctrl.value = f"✓ {motivo}"
+                    lbl_ctrl.color = GREEN
+                    mostrar_toast(f"{prov.capitalize()}: ✓ {motivo}", page=page)
+                    if callable(log_fn):
+                        try:
+                            log_fn(f"[BIENVENIDA] API key de {prov} verificada y guardada.")
+                        except Exception:
+                            pass
+                else:
+                    lbl_ctrl.value = f"✗ Inválida: {motivo}"
+                    lbl_ctrl.color = RED
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _run_ui(_ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_probar_gemini = ft.Button(
+        content="Probar y guardar",
+        icon=ft.Icons.VERIFIED_OUTLINED,
+        bgcolor=GOLD,
+        color="#FFFFFF",
+        height=40,
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=9), elevation=0),
+    )
+    btn_probar_gemini.on_click = lambda _e: _probar_y_guardar_clave("gemini", tf_gemini, lbl_estado_gemini, btn_probar_gemini)
+
+    btn_probar_groq = ft.Button(
+        content="Probar y guardar",
+        icon=ft.Icons.VERIFIED_OUTLINED,
+        bgcolor=SURFACE_ALT,
+        color=TEXT,
+        height=38,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=9),
+            side=ft.BorderSide(1, BORDER),
+            elevation=0,
+        ),
+    )
+    btn_probar_groq.on_click = lambda _e: _probar_y_guardar_clave("groq", tf_groq, lbl_estado_groq, btn_probar_groq)
+
+    caja_pasos_gemini = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=10),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Text("Google Gemini (Gratis)", size=12.5, weight=ft.FontWeight.W_600, color=TEXT),
+                        ft.Container(
+                            bgcolor=ft.Colors.with_opacity(0.16, GOLD),
+                            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, GOLD)),
+                            border_radius=6,
+                            padding=ft.Padding.symmetric(horizontal=6, vertical=1),
+                            content=ft.Text("Recomendada", size=10, color="#B1A9FF", weight=ft.FontWeight.W_600),
+                        ),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Text(
+                    "1. Abrí Google AI Studio e iniciá sesión con tu cuenta de Google.\n"
+                    "2. Tocá «Create API key» y copiá la clave.\n"
+                    "3. Pegala acá abajo y tocá «Probar y guardar».",
+                    size=11.5,
+                    color=MUTED,
+                ),
+                ft.OutlinedButton(
+                    content="Abrir Google AI Studio (gratis)",
+                    icon=ft.Icons.OPEN_IN_NEW,
+                    on_click=lambda _e: _abrir_url_seguro("https://aistudio.google.com/apikey"),
+                ),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+    )
+
+    respaldo_groq_tile = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Agregar respaldo gratis opcional (Groq)", size=12, color=MUTED),
+            expanded=False,
+            dense=True,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=10, top=4),
+            controls=[
+                ft.Column(
+                    [
+                        ft.Text("Si Gemini llega al límite diario, Groq toma el relevo automáticamente.", size=11, color=MUTED),
+                        ft.Row([tf_groq, btn_probar_groq], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        ft.Row(
+                            [
+                                ft.TextButton(
+                                    content="Abrir console.groq.com",
+                                    icon=ft.Icons.OPEN_IN_NEW,
+                                    style=ft.ButtonStyle(color="#B1A9FF"),
+                                    on_click=lambda _e: _abrir_url_seguro("https://console.groq.com/keys"),
+                                ),
+                                lbl_estado_groq,
+                            ],
+                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=6,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
     vista_paso_2 = ft.Column(
         [
             ft.Text(
-                "Kira Clips corre 100% local y gratis usando tu propia clave gratuita de IA. Pegá al menos una (o saltá este paso y cargala luego en Configuración).",
+                "Kira Clips corre 100% local usando tu propia clave gratis de IA. Con una sola clave ya podés crear clips.",
                 size=12,
                 color=MUTED,
             ),
-            tf_groq,
-            tf_gemini,
-            ft.Row(
-                [
-                    ft.OutlinedButton(
-                        content="Obtener clave Groq gratis",
-                        icon=ft.Icons.OPEN_IN_NEW,
-                        on_click=lambda _e: _abrir_url_seguro("https://console.groq.com/keys"),
-                    ),
-                    ft.OutlinedButton(
-                        content="Obtener clave Gemini gratis",
-                        icon=ft.Icons.OPEN_IN_NEW,
-                        on_click=lambda _e: _abrir_url_seguro("https://aistudio.google.com/apikey"),
-                    ),
-                ],
-                spacing=8,
-                wrap=True,
-            ),
+            caja_pasos_gemini,
+            ft.Row([tf_gemini, btn_probar_gemini], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            lbl_estado_gemini,
+            respaldo_groq_tile,
         ],
-        spacing=10,
+        spacing=8,
         tight=True,
     )
 
-    # --- Paso 3: Estilo visual con vista previa en vivo ---
+    # --- Paso 3: Estilo visual con vista previa en vivo (opcional) ---
     est_ini = rg.obtener_estilo_texto_activo(config)
     dd_fuente_w = ft.Dropdown(
         label="Fuente",
@@ -244,7 +429,7 @@ def abrir_asistente_bienvenida(
 
     vista_paso_3 = ft.Column(
         [
-            ft.Text("Así se verán tus ganchos y subtítulos. Después podés personalizar tamaño, colores y logo en Configuración.", size=12, color=MUTED),
+            ft.Text("Opcional · Así se verán tus ganchos y subtítulos. Podés saltarlo o cambiar tamaño, colores y logo después en Configuración.", size=12, color=MUTED),
             ft.Row([dd_fuente_w, dd_estilo_w], spacing=10, wrap=True),
             ft.Container(
                 bgcolor="#07070B",
@@ -263,9 +448,16 @@ def abrir_asistente_bienvenida(
     titulos_paso = [
         "Paso 1 de 3 · Elegí tu juego principal",
         "Paso 2 de 3 · Conectá tu IA gratis",
-        "Paso 3 de 3 · Estilo de tus clips",
+        "Paso 3 de 3 · Estilo rápido (opcional)",
     ]
-    cuerpo_w = ft.Container(width=510, content=vista_paso_1)
+    cuerpo_w = ft.Container(width=530, content=vista_paso_1)
+
+    def _notificar_sync() -> None:
+        if callable(on_completado_fn):
+            try:
+                on_completado_fn()
+            except Exception:
+                pass
 
     def _saltar(_e=None) -> None:
         config["onboarding_completado"] = True
@@ -278,16 +470,17 @@ def abrir_asistente_bienvenida(
             guardar_config_fn(config)
         except Exception:
             pass
+        _notificar_sync()
         cerrar_dialogo(dlg, page)
 
     def _finalizar(_e=None) -> None:
         pid = estado_w["perfil"]
         config["perfil_juego"] = pid
         provs = dict(config.get("proveedores") or {}) if isinstance(config.get("proveedores"), dict) else {}
-        if (tf_groq.value or "").strip():
-            provs["groq"] = (tf_groq.value or "").strip()
         if (tf_gemini.value or "").strip():
             provs["gemini"] = (tf_gemini.value or "").strip()
+        if (tf_groq.value or "").strip():
+            provs["groq"] = (tf_groq.value or "").strip()
         config["proveedores"] = provs
         est_final = rg.normalizar_estilo_texto({
             **rg.obtener_estilo_texto_activo(config),
@@ -310,13 +503,14 @@ def abrir_asistente_bienvenida(
                 aplicar_perfil_fn(pid, False)
             except Exception:
                 pass
+        _notificar_sync()
         if callable(log_fn):
             try:
                 log_fn(f"[BIENVENIDA] Configuración inicial guardada (perfil={pid}, fuente={est_final['fuente']}).")
             except Exception:
                 pass
         cerrar_dialogo(dlg, page)
-        mostrar_toast("¡Listo! Ya podés procesar tu primer VOD en Kira Clips.", page=page)
+        mostrar_toast("¡Listo! Seguí la guía rápida en Procesar para publicar tu primer clip.", page=page)
 
     btn_atras = ft.TextButton(content="Atrás", visible=False)
     btn_sig = ft.Button(

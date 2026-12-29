@@ -221,3 +221,185 @@ def test_selector_color_completo_helpers_hsv():
     assert (h, s, v) == (0.0, 100.0, 100.0)
     assert tema._hsv_a_hex(0, 100, 100) == "#FF0000"
 
+
+def test_validar_api_key_proveedor_casos_http(monkeypatch):
+    import io
+    import urllib.error
+    import ia_clientes
+
+    # Vacía y con espacios
+    ok, msg = ia_clientes.validar_api_key_proveedor("gemini", "   ")
+    assert ok is False and "vacía" in msg.lower()
+    ok, msg = ia_clientes.validar_api_key_proveedor("gemini", "AIza con espacios")
+    assert ok is False and "espacios" in msg.lower()
+
+    class _FakeResp:
+        def __init__(self, body: bytes, status: int = 200):
+            self._body = body
+            self.status = status
+
+        def read(self):
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    # 200 OK en Gemini y Groq
+    monkeypatch.setattr(ia_clientes.urllib.request, "urlopen", lambda req, timeout=10: _FakeResp(b'{"models":[]}'))
+    ok, msg = ia_clientes.validar_api_key_proveedor("gemini", "AIzaFakeKey123")
+    assert ok is True
+    ok, msg = ia_clientes.validar_api_key_proveedor("groq", "gsk_fake123")
+    assert ok is True
+
+    # 400 API key not valid en Gemini
+    def _raise_400(req, timeout=10):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            400,
+            "Bad Request",
+            {},
+            io.BytesIO(b'{"error":{"message":"API key not valid. Please pass a valid API key."}}'),
+        )
+
+    monkeypatch.setattr(ia_clientes.urllib.request, "urlopen", _raise_400)
+    ok, msg = ia_clientes.validar_api_key_proveedor("gemini", "clave-mala")
+    assert ok is False
+    assert "inválida" in msg.lower()
+
+    # 429 cuenta como clave válida (rate-limit)
+    def _raise_429(req, timeout=10):
+        raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, io.BytesIO(b"{}"))
+
+    monkeypatch.setattr(ia_clientes.urllib.request, "urlopen", _raise_429)
+    ok, _ = ia_clientes.validar_api_key_proveedor("groq", "gsk_limit")
+    assert ok is True
+
+    # Cloudflare success=False
+    monkeypatch.setattr(
+        ia_clientes.urllib.request,
+        "urlopen",
+        lambda req, timeout=10: _FakeResp(b'{"success":false,"errors":[{"message":"Invalid token"}]}'),
+    )
+    ok, msg = ia_clientes.validar_api_key_proveedor("cloudflare_token", "cf_bad")
+    assert ok is False
+    assert "invalid token" in msg.lower()
+
+
+def test_calcular_estado_guia_rapida_progreso_automatico(tmp_path):
+    from ui.procesar import calcular_estado_guia_rapida
+
+    cfg = {"proveedores": {}, "perfil_juego": "lol"}
+    pasos0 = calcular_estado_guia_rapida(cfg, tmp_path, logger_activo=False, env={})
+    assert len(pasos0) == 5
+    assert all(not p["completado"] for p in pasos0)
+
+    # 1) API key + 2) Logger activo + 3) Encuadre guardado + 4) Primer clip + 5) YouTube token
+    cfg["proveedores"]["gemini"] = "AIzaTest"
+    cfg["guia_paso_encuadre_ok"] = True
+    clip_dir = tmp_path / "Clips_Listos" / "VOD_1" / "Clip_01"
+    clip_dir.mkdir(parents=True)
+    (clip_dir / "video.mp4").write_bytes(b"mp4")
+    (tmp_path / "token_youtube.json").write_text("{}", encoding="utf-8")
+
+    pasos1 = calcular_estado_guia_rapida(cfg, tmp_path, logger_activo=True, env={})
+    assert all(p["completado"] for p in pasos1)
+
+
+def test_imagen_ref_encuadre_default_usa_asset_hd_y_640():
+    import base64
+    import io
+    from PIL import Image
+
+    ruta = gui._resolver_ref_encuadre_default_path()
+    assert ruta is not None and ruta.is_file()
+
+    b64_640 = gui._generar_imagen_ref_lol_base64()
+    b64_hd = gui._generar_imagen_ref_lol_base64(hd=True)
+    assert b64_640 and b64_hd
+
+    im_640 = Image.open(io.BytesIO(base64.b64decode(b64_640)))
+    im_hd = Image.open(io.BytesIO(base64.b64decode(b64_hd)))
+    assert im_640.size == (640, 360)
+    assert im_hd.size == (1920, 1080)
+
+
+def test_config_sincroniza_proveedores_sin_pisar_key_de_onboarding(tmp_path):
+    from ui.config import construir_vista_config
+
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    cfg = {
+        "proveedores": {"gemini": "", "groq": ""},
+        "perfil_juego": "lol",
+    }
+    guardados = []
+    ctx = {
+        "page": page,
+        "config": cfg,
+        "cargar_config": lambda: dict(cfg),
+        "guardar_config": lambda d: guardados.append(dict(d.get("proveedores") or {})),
+        "aplicar_perfil_retencion": lambda d: d,
+        "limpiar_respaldos_recorte": lambda: 0.0,
+        "abrir_en_explorador": lambda p: None,
+        "base_dir_fn": lambda: tmp_path,
+        "clips_dir_fn": lambda: tmp_path / "Clips_Listos",
+        "eventos_dir_fn": lambda: tmp_path / "Eventos_LoL",
+        "log_fn": lambda *a, **k: None,
+        "dispatch_ui_fn": lambda fn, *a, **k: fn(*a, **k),
+        "ir_a_fn": lambda idx: None,
+        "idx_config": 6,
+        "ControladorDiagramaEncuadre": gui.ControladorDiagramaEncuadre,
+        "generar_imagen_ref_lol_base64": gui._generar_imagen_ref_lol_base64,
+        "renderizar_preview_encuadre_base64": gui._renderizar_preview_encuadre_base64,
+        "seleccionar_imagen_nativa_windows": lambda: None,
+    }
+    cfg_ui = construir_vista_config(ctx)
+
+    # Simula que Onboarding guardó la key en cfg["proveedores"]["gemini"]
+    cfg["proveedores"]["gemini"] = "AIzaOnboardingKey"
+    cfg_ui["sincronizar_proveedores_desde_config"]()
+
+    # Invocar realmente el botón "Guardar configuración" y verificar que NO pisa la key con vacío
+    def _buscar_btn(ctrl, texto):
+        if ctrl is None:
+            return None
+        if isinstance(ctrl, ft.Button) and getattr(ctrl, "content", None) == texto:
+            return ctrl
+        c = getattr(ctrl, "content", None)
+        if c is not None:
+            res = _buscar_btn(c, texto)
+            if res is not None:
+                return res
+        for it in getattr(ctrl, "controls", None) or []:
+            res = _buscar_btn(it, texto)
+            if res is not None:
+                return res
+        return None
+
+    btn_guardar = _buscar_btn(cfg_ui["vista"], "Guardar configuración")
+    assert btn_guardar is not None
+    btn_guardar.on_click(None)
+    assert guardados and guardados[-1]["gemini"] == "AIzaOnboardingKey"
+
+
+def test_onboarding_instancia_pasos_sin_errores():
+    from ui.onboarding import abrir_asistente_bienvenida
+
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    cfg = {"proveedores": {}, "perfil_juego": "lol"}
+    dlg = abrir_asistente_bienvenida(
+        page,
+        cfg,
+        lambda d: None,
+        on_completado_fn=lambda: None,
+        dispatch_ui_fn=lambda fn: fn(),
+    )
+    assert isinstance(dlg, ft.AlertDialog)
+
+

@@ -1700,3 +1700,124 @@ def _parsear_score(valor) -> float | None:
         return None
 
 
+def _extraer_mensaje_error_http(cuerpo: str) -> str:
+    """Extrae un motivo corto y legible de un cuerpo JSON/texto de error HTTP."""
+    txt = str(cuerpo or "").strip()
+    if not txt:
+        return ""
+    try:
+        data = json.loads(txt)
+        if isinstance(data, dict):
+            err = data.get("error")
+            if isinstance(err, dict):
+                msg = str(err.get("message") or err.get("status") or "").strip()
+                if msg:
+                    return msg[:110]
+            elif isinstance(err, str) and err.strip():
+                return err.strip()[:110]
+            for campo_m in ("message", "detail", "errors"):
+                val = data.get(campo_m)
+                if isinstance(val, str) and val.strip():
+                    return val.strip()[:110]
+                if isinstance(val, list) and val:
+                    primero = val[0]
+                    if isinstance(primero, dict) and primero.get("message"):
+                        return str(primero["message"]).strip()[:110]
+    except ValueError:
+        pass
+    return " ".join(txt.split())[:110]
+
+
+def validar_api_key_proveedor(
+    proveedor: str,
+    api_key: str,
+    *,
+    extra: dict | None = None,
+    timeout: float = 10.0,
+) -> tuple[bool, str]:
+    """Valida una API key con un pedido HTTP liviano (sin consumir tokens).
+
+    Devuelve ``(ok, mensaje_corto)``.
+    """
+    prov = str(proveedor or "").strip().lower()
+    key = str(api_key or "").strip()
+    if not key:
+        return False, "Clave vacía"
+    if any(ch.isspace() for ch in key):
+        return False, "La clave tiene espacios o saltos de línea"
+
+    extra_d = extra if isinstance(extra, dict) else {}
+    headers = {"User-Agent": "KiraClips/1.0", "Accept": "application/json"}
+
+    if prov == "gemini":
+        url = "https://generativelanguage.googleapis.com/v1beta/models?pageSize=1"
+        headers["x-goog-api-key"] = key
+    elif prov == "groq":
+        url = "https://api.groq.com/openai/v1/models"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov == "cohere":
+        url = "https://api.cohere.com/v1/models?page_size=1"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov == "mistral":
+        url = "https://api.mistral.ai/v1/models"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov == "sambanova":
+        url = "https://api.sambanova.ai/v1/models"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov == "nvidia":
+        url = "https://integrate.api.nvidia.com/v1/models"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov == "openrouter":
+        url = "https://openrouter.ai/api/v1/auth/key"
+        headers["Authorization"] = f"Bearer {key}"
+    elif prov in ("cloudflare", "cloudflare_token"):
+        cf_acc = str(extra_d.get("cloudflare_account") or "").strip()
+        if cf_acc:
+            url = f"https://api.cloudflare.com/client/v4/accounts/{cf_acc}/ai/models/search?per_page=1"
+        else:
+            url = "https://api.cloudflare.com/client/v4/user/tokens/verify"
+        headers["Authorization"] = f"Bearer {key}"
+    else:
+        return False, f"Proveedor no soportado: {prov}"
+
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            status = getattr(resp, "status", 200) or 200
+            crudo = resp.read().decode("utf-8", errors="replace")
+        if prov in ("cloudflare", "cloudflare_token"):
+            try:
+                datos_cf = json.loads(crudo)
+                if isinstance(datos_cf, dict) and datos_cf.get("success") is False:
+                    det = _extraer_mensaje_error_http(crudo) or "Token inválido"
+                    return False, det
+            except ValueError:
+                pass
+        if 200 <= int(status) < 300:
+            return True, "Válida y guardada"
+        return False, f"HTTP {status}"
+    except urllib.error.HTTPError as e:
+        try:
+            cuerpo = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            cuerpo = ""
+        if e.code == 429:
+            return True, "Válida (cuota temporal al límite)"
+        det = _extraer_mensaje_error_http(cuerpo)
+        if e.code in (400, 401, 403):
+            low = det.lower()
+            if any(w in low for w in ("api key not valid", "invalid api key", "invalid_api_key", "unauthorized", "authentication")):
+                return False, "Clave inválida"
+            if det:
+                return False, det
+            return False, "Clave inválida o sin permisos"
+        return False, det or f"Error HTTP {e.code}"
+    except urllib.error.URLError:
+        return False, "Sin conexión con el servidor"
+    except TimeoutError:
+        return False, "Tiempo de espera agotado"
+    except Exception as ex:
+        return False, str(ex)[:110] or "Error al verificar"
+
+
+

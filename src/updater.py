@@ -16,11 +16,20 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.1"
+APP_VERSION = "4.7.2"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.2": (
+        "Nuevo asistente inicial, validación real de API Keys, guía rápida y encuadre default real",
+        [
+            "El botón Probar ahora verifica tu API Key en vivo contra Gemini, Groq y el resto de proveedores, la guarda automáticamente y evita que se borre al abrir Configuración.",
+            "Asistente de primera vez simplificado (paso a paso centrado en Google Gemini gratis con botón Probar y guardar en vivo).",
+            "Nueva Guía rápida interactiva en Procesar con 5 pasos clicables que se tildan solos (Clave de IA, Logger/VOD, Encuadre, Galería y Publicador), siempre skippable.",
+            "Nueva imagen default en el Editor de Encuadre con overlay limpio sobre una partida real de LoL.",
+        ],
+    ),
     "4.7.1": (
         "Recorte fino de barra KDA y vista previa 9:16 despejada en el Editor de Encuadre",
         [

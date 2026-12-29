@@ -925,6 +925,143 @@ def diagnosticar_requisitos_proceso(
     return faltantes
 
 
+def _hay_clip_generado(base_dir: Path, clips_dir: Path | None = None) -> bool:
+    """Devuelve True si existe al menos un clip video.mp4 en Clips_Listos o Clips_Para_Publicar."""
+    raices = [Path(clips_dir)] if clips_dir is not None else [Path(base_dir) / "Clips_Listos"]
+    cola_p = Path(base_dir) / "Clips_Para_Publicar"
+    if cola_p not in raices:
+        raices.append(cola_p)
+    for raiz in raices:
+        try:
+            if not raiz.is_dir():
+                continue
+            for vp in raiz.rglob("video.mp4"):
+                if vp.is_file() and "_descartados" not in vp.parts:
+                    return True
+        except OSError:
+            continue
+    return False
+
+
+def _hay_cuenta_publicador_vinculada(base_dir: Path) -> bool:
+    """Devuelve True si YouTube o TikTok ya tienen credenciales/perfil guardados."""
+    bp = Path(base_dir)
+    for nombre_tk in ("token_youtube.json", "token_youtube_largos.json"):
+        try:
+            if (bp / nombre_tk).is_file():
+                return True
+        except OSError:
+            pass
+    try:
+        pt = bp / "perfil_tiktok"
+        if pt.is_dir() and any(pt.iterdir()):
+            return True
+    except OSError:
+        pass
+    return False
+
+
+def calcular_estado_guia_rapida(
+    config: dict | None,
+    base_dir: Path | str,
+    *,
+    logger_activo: bool = False,
+    env: dict[str, str] | None = None,
+    clips_dir: Path | None = None,
+    eventos_dir: Path | None = None,
+) -> list[dict[str, Any]]:
+    """Calcula el estado de los 5 pasos del checklist interactivo 'Guía rápida: tu primer clip'."""
+    cfg = config if isinstance(config, dict) else {}
+    entorno = env if env is not None else os.environ
+    bp = Path(base_dir)
+    ev_dir = Path(eventos_dir) if eventos_dir is not None else (bp / "Eventos_LoL")
+    manuales = set(cfg.get("guia_pasos_manuales") or []) if isinstance(cfg.get("guia_pasos_manuales"), list) else set()
+    perfil = str(cfg.get("perfil_juego") or "lol").strip().lower()
+
+    # 1) Clave de IA
+    provs = cfg.get("proveedores") if isinstance(cfg.get("proveedores"), dict) else {}
+    tiene_key = any(str(v or "").strip() for k, v in provs.items() if k != "cloudflare_account")
+    if not tiene_key:
+        for k_legacy in ("gemini_api_key", "openai_api_key"):
+            if str(cfg.get(k_legacy, "") or "").strip():
+                tiene_key = True
+                break
+    if not tiene_key:
+        tiene_key = any(str(entorno.get(k, "") or "").strip() for k in _ENV_KEYS_IA)
+
+    # 2) Logger encendido o eventos / VOD existente
+    tiene_eventos = False
+    try:
+        if ev_dir.is_dir():
+            tiene_eventos = any(ev_dir.glob("partida_*.jsonl"))
+    except OSError:
+        tiene_eventos = False
+    tiene_clips = _hay_clip_generado(bp, clips_dir=clips_dir)
+    paso_logger_ok = bool(logger_activo or tiene_eventos or tiene_clips or ("logger_o_vod" in manuales))
+
+    # 3) Encuadre revisado / captura OBS
+    tiene_captura_obs = False
+    try:
+        tiene_captura_obs = (bp / "cache_riot" / "captura_obs_ref.png").is_file()
+    except OSError:
+        tiene_captura_obs = False
+    paso_encuadre_ok = bool(tiene_captura_obs or cfg.get("guia_paso_encuadre_ok", False) or ("encuadre" in manuales))
+
+    # 4) Primer clip generado / Galería
+    paso_clip_ok = bool(tiene_clips or ("primer_clip" in manuales))
+
+    # 5) Cuenta YouTube / TikTok vinculada
+    paso_pub_ok = bool(_hay_cuenta_publicador_vinculada(bp) or ("publicador" in manuales))
+
+    es_lol = perfil == "lol"
+    return [
+        {
+            "id": "api_key",
+            "titulo": "Clave de IA conectada",
+            "detalle": "Conectá una clave gratis (Gemini o Groq) para detectar jugadas y títulos.",
+            "completado": bool(tiene_key),
+            "accion_lbl": "Configurar IA",
+            "accion_id": "config_ia",
+        },
+        {
+            "id": "logger_o_vod",
+            "titulo": "Encender Logger de partidas (o cargar un VOD)" if es_lol else "Cargar tu primer VOD grabado",
+            "detalle": (
+                "Prendelo antes de jugar LoL para detectar kills automáticamente, o elegí un VOD abajo."
+                if es_lol
+                else "Elegí un archivo grabado en OBS o pegá un link de Twitch."
+            ),
+            "completado": paso_logger_ok,
+            "accion_lbl": "Iniciar Logger" if (es_lol and not logger_activo) else "Cargar VOD",
+            "accion_id": "iniciar_logger" if (es_lol and not logger_activo) else "cargar_vod",
+        },
+        {
+            "id": "encuadre",
+            "titulo": "Ajustar tu encuadre de cámara y KDA",
+            "detalle": "Cargá una captura de tu OBS y ubicá tu cámara/KDA en el editor visual.",
+            "completado": paso_encuadre_ok,
+            "accion_lbl": "Abrir Encuadre",
+            "accion_id": "config_encuadre",
+        },
+        {
+            "id": "primer_clip",
+            "titulo": "Revisar tu primer clip en Galería",
+            "detalle": "Recortá tu primer VOD y revisá el video, gancho y subtítulos antes de subir.",
+            "completado": paso_clip_ok,
+            "accion_lbl": "Ir a Galería" if tiene_clips else "Elegir VOD",
+            "accion_id": "ir_galeria" if tiene_clips else "cargar_vod",
+        },
+        {
+            "id": "publicador",
+            "titulo": "Vincular YouTube / TikTok en Publicador",
+            "detalle": "Conectá tus cuentas una vez para programar y publicar clips automáticamente.",
+            "completado": paso_pub_ok,
+            "accion_lbl": "Ir a Publicador",
+            "accion_id": "ir_publicador",
+        },
+    ]
+
+
 def construir_vista_procesar(ctx: dict) -> dict:
     """Construye la vista Procesar junto con la Consola en vivo y devuelve controles/callbacks."""
     page = ctx["page"]
@@ -955,6 +1092,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
     ir_a_fn = ctx["ir_a_fn"]
     ir_a_config_fn = ctx.get("ir_a_config_fn")
     idx_galeria = ctx["idx_galeria"]
+    idx_publicador = ctx.get("idx_publicador", 2)
+    clips_dir_fn = ctx.get("clips_dir_fn")
     cargar_galeria_fn = ctx["cargar_galeria_fn"]
 
     # ---------------------------------------------------------- Consola
@@ -1135,6 +1274,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
             btn_logger.color = TEXT
             refrescar_chip_fn(True)
             log_fn("[LOGGER] Iniciado. Los eventos se guardan en Eventos_LoL/")
+            try:
+                refrescar_guia_rapida(False)
+            except Exception:
+                pass
 
             def leer():
                 try:
@@ -1171,6 +1314,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
             btn_logger.color = "#FFFFFF"
             refrescar_chip_fn(False)
             log_fn("[LOGGER] Detenido por el usuario.")
+            try:
+                refrescar_guia_rapida(False)
+            except Exception:
+                pass
         page.update()
 
     tarjeta_logger = tarjeta(
@@ -2167,6 +2314,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
                         cargar_galeria_fn()
                     except Exception:
                         pass
+                    try:
+                        refrescar_guia_rapida(False)
+                    except Exception:
+                        pass
                     page.update()
 
                 dispatch_ui_fn(_fin_proceso)
@@ -2385,10 +2536,250 @@ def construir_vista_procesar(ctx: dict) -> dict:
         ),
     )
 
+    # ---------------------------------------------------------- Guía rápida: tu primer clip (Opción 1)
+    guia_estado_ui = {"colapsada": False}
+    guia_progreso_badge = ft.Container(
+        bgcolor=ft.Colors.with_opacity(0.16, GOLD),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, GOLD)),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+        content=ft.Text("0/5", size=10.5, color="#B1A9FF", weight=ft.FontWeight.W_600),
+    )
+    guia_progreso_bar = ft.ProgressBar(value=0.0, color=GOLD, bgcolor=SURFACE_ALT, height=4, border_radius=2)
+    guia_lista_pasos = ft.Column(spacing=6, tight=True)
+    guia_cuerpo = ft.Column([guia_progreso_bar, guia_lista_pasos], spacing=8, tight=True, visible=True)
+    btn_colapsar_guia = ft.IconButton(
+        icon=ft.Icons.EXPAND_LESS,
+        icon_size=18,
+        icon_color=MUTED,
+        tooltip="Contraer / expandir guía",
+        style=ft.ButtonStyle(padding=ft.Padding.all(2)),
+    )
+
+    def _ocultar_guia_rapida(_e=None) -> None:
+        config["guia_primer_clip_oculta"] = True
+        try:
+            guardar_config(config)
+        except Exception:
+            pass
+        tarjeta_guia_rapida.visible = False
+        mostrar_toast("Guía ocultada · podés reabrirla en Configuración → Avanzado", page=page)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _alternar_colapso_guia(_e=None) -> None:
+        guia_estado_ui["colapsada"] = not guia_estado_ui["colapsada"]
+        guia_cuerpo.visible = not guia_estado_ui["colapsada"]
+        btn_colapsar_guia.icon = ft.Icons.EXPAND_MORE if guia_estado_ui["colapsada"] else ft.Icons.EXPAND_LESS
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    btn_colapsar_guia.on_click = _alternar_colapso_guia
+
+    def _toggle_paso_manual(paso_id: str) -> None:
+        if paso_id == "api_key":
+            _resolver_requisito("Proveedores de IA")
+            return
+        manuales = list(config.get("guia_pasos_manuales") or []) if isinstance(config.get("guia_pasos_manuales"), list) else []
+        if paso_id in manuales:
+            manuales.remove(paso_id)
+        else:
+            manuales.append(paso_id)
+        config["guia_pasos_manuales"] = manuales
+        try:
+            guardar_config(config)
+        except Exception:
+            pass
+        refrescar_guia_rapida(True)
+
+    def _ejecutar_accion_guia(accion_id: str) -> None:
+        if accion_id == "config_ia":
+            _resolver_requisito("Proveedores de IA")
+        elif accion_id == "iniciar_logger":
+            if estado.get("logger") is None:
+                alternar_logger()
+            else:
+                refrescar_guia_rapida(True)
+        elif accion_id == "cargar_vod":
+            _elegir_vod_nativo()
+        elif accion_id == "config_encuadre":
+            _resolver_requisito("Encuadre y overlay")
+        elif accion_id == "ir_galeria":
+            try:
+                ir_a_fn(idx_galeria)
+                cargar_galeria_fn()
+            except Exception:
+                pass
+        elif accion_id == "ir_publicador":
+            try:
+                ir_a_fn(idx_publicador)
+            except Exception:
+                pass
+
+    def refrescar_guia_rapida(actualizar_ui: bool = True) -> list[dict[str, Any]]:
+        oculta = bool(config.get("guia_primer_clip_oculta", False))
+        tarjeta_guia_rapida.visible = not oculta
+        c_dir = clips_dir_fn() if callable(clips_dir_fn) else None
+        ev_dir = eventos_dir_fn() if callable(eventos_dir_fn) else None
+        pasos = calcular_estado_guia_rapida(
+            config,
+            BASE_DIR,
+            logger_activo=bool(estado.get("logger") is not None),
+            clips_dir=c_dir,
+            eventos_dir=ev_dir,
+        )
+        total = len(pasos)
+        hechos = sum(1 for p in pasos if p["completado"])
+        todo_listo = hechos >= total and total > 0
+
+        badge_txt = guia_progreso_badge.content
+        if isinstance(badge_txt, ft.Text):
+            badge_txt.value = f"{hechos}/{total} · ¡Listo!" if todo_listo else f"{hechos}/{total}"
+            badge_txt.color = GREEN if todo_listo else "#B1A9FF"
+        guia_progreso_badge.bgcolor = ft.Colors.with_opacity(0.16, GREEN if todo_listo else GOLD)
+        guia_progreso_badge.border = ft.Border.all(1, ft.Colors.with_opacity(0.38, GREEN if todo_listo else GOLD))
+        guia_progreso_bar.value = (hechos / total) if total else 0.0
+        guia_progreso_bar.color = GREEN if todo_listo else GOLD
+
+        guia_lista_pasos.controls.clear()
+        primer_pendiente_id = next((p["id"] for p in pasos if not p["completado"]), None)
+        for p in pasos:
+            done = bool(p["completado"])
+            es_sig = (p["id"] == primer_pendiente_id)
+            ico_btn = ft.IconButton(
+                icon=ft.Icons.CHECK_CIRCLE if done else ft.Icons.RADIO_BUTTON_UNCHECKED,
+                icon_size=17,
+                icon_color=GREEN if done else ("#B1A9FF" if es_sig else MUTED),
+                tooltip="Completado (clic para alternar)" if p["id"] != "api_key" else "Requiere una API key configurada",
+                style=ft.ButtonStyle(padding=ft.Padding.all(2)),
+                width=26,
+                height=26,
+                on_click=lambda _e, pid=p["id"]: _toggle_paso_manual(pid),
+            )
+            textos_col: list[ft.Control] = [
+                ft.Text(
+                    p["titulo"],
+                    size=12,
+                    weight=ft.FontWeight.W_600 if es_sig else ft.FontWeight.W_500,
+                    color=MUTED if done else TEXT,
+                )
+            ]
+            if es_sig and p.get("detalle"):
+                textos_col.append(ft.Text(p["detalle"], size=11, color=MUTED))
+
+            fila_ctrls: list[ft.Control] = [
+                ico_btn,
+                ft.Column(textos_col, spacing=1, tight=True, expand=True),
+            ]
+            if not done and p.get("accion_lbl"):
+                fila_ctrls.append(
+                    ft.Button(
+                        content=p["accion_lbl"],
+                        height=28,
+                        bgcolor=GOLD if es_sig else SURFACE_ALT,
+                        color="#FFFFFF" if es_sig else TEXT,
+                        style=ft.ButtonStyle(
+                            shape=ft.RoundedRectangleBorder(radius=7),
+                            side=None if es_sig else ft.BorderSide(1, BORDER),
+                            elevation=0,
+                            padding=ft.Padding.symmetric(horizontal=10, vertical=0),
+                            text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
+                        ),
+                        on_click=lambda _e, aid=p["accion_id"]: _ejecutar_accion_guia(aid),
+                    )
+                )
+            guia_lista_pasos.controls.append(
+                ft.Container(
+                    bgcolor=ft.Colors.with_opacity(0.08, GOLD) if es_sig else ft.Colors.TRANSPARENT,
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.28, GOLD)) if es_sig else None,
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=6, vertical=4 if es_sig else 2),
+                    content=ft.Row(fila_ctrls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                )
+            )
+
+        if todo_listo:
+            guia_lista_pasos.controls.append(
+                ft.Row(
+                    [
+                        ft.Text("¡Todo listo! Ya configuraste Kira Clips para publicar tus clips.", size=11.5, color=GREEN, expand=True),
+                        ft.TextButton(
+                            content="Ocultar guía",
+                            style=ft.ButtonStyle(color=MUTED, padding=ft.Padding.symmetric(horizontal=8, vertical=2)),
+                            on_click=_ocultar_guia_rapida,
+                        ),
+                    ],
+                    spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+
+        if actualizar_ui:
+            try:
+                page.update()
+            except Exception:
+                pass
+        return pasos
+
+    def mostrar_guia_rapida() -> None:
+        config["guia_primer_clip_oculta"] = False
+        guia_estado_ui["colapsada"] = False
+        guia_cuerpo.visible = True
+        btn_colapsar_guia.icon = ft.Icons.EXPAND_LESS
+        refrescar_guia_rapida(True)
+
+    tarjeta_guia_rapida = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, GOLD)),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=10),
+        visible=not bool(config.get("guia_primer_clip_oculta", False)),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        ft.Row(
+                            [
+                                ft.Icon(ft.Icons.ROCKET_LAUNCH_OUTLINED, size=16, color="#B1A9FF"),
+                                ft.Text("Guía rápida: tu primer clip", size=13, weight=ft.FontWeight.BOLD, color=TEXT),
+                                guia_progreso_badge,
+                            ],
+                            spacing=7,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            expand=True,
+                        ),
+                        ft.TextButton(
+                            content="Omitir guía",
+                            style=ft.ButtonStyle(
+                                color=MUTED,
+                                padding=ft.Padding.symmetric(horizontal=6, vertical=0),
+                                text_style=ft.TextStyle(size=11),
+                            ),
+                            on_click=_ocultar_guia_rapida,
+                        ),
+                        btn_colapsar_guia,
+                    ],
+                    spacing=4,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                guia_cuerpo,
+            ],
+            spacing=8,
+            tight=True,
+        ),
+    )
+
+    refrescar_guia_rapida(False)
+
     vista_procesar = ft.Row(
         [
             ft.Column(
                 [
+                    tarjeta_guia_rapida,
                     tarjeta_vod,
                     tarjeta_gancho,
                     tarjeta_logger,
@@ -2422,12 +2813,15 @@ def construir_vista_procesar(ctx: dict) -> dict:
         "bombear_logs": bombear_logs,
         "refrescar_vod_dropdown": refrescar_vod_dropdown,
         "refrescar_requisitos": refrescar_requisitos,
+        "refrescar_guia_rapida": refrescar_guia_rapida,
+        "mostrar_guia_rapida": mostrar_guia_rapida,
     }
 
 
 __all__ = [
     "ControladorConsola",
     "CronometroPausable",
+    "calcular_estado_guia_rapida",
     "cerrar_stepper_al_finalizar",
     "construir_vista_procesar",
     "detectar_clips_nuevos_corrida",

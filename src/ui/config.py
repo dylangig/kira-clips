@@ -82,6 +82,9 @@ def construir_vista_config(ctx: dict) -> dict:
     renderizar_recorte_kda_base64 = ctx.get("renderizar_recorte_kda_base64")
     seleccionar_imagen_nativa_windows = ctx["seleccionar_imagen_nativa_windows"]
     notificar_escritorio_fn = ctx.get("notificar_escritorio")
+    on_config_guardada_fn = ctx.get("on_config_guardada_fn")
+    aplicar_perfil_fn = ctx.get("aplicar_perfil_fn")
+    mostrar_guia_rapida_fn = ctx.get("mostrar_guia_rapida_fn")
 
     campos_proveedor: dict[str, ft.TextField] = {}
     etiquetas = {
@@ -360,6 +363,11 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception:
             pass
         guardar_config_fn(config)
+        if callable(on_config_guardada_fn):
+            try:
+                on_config_guardada_fn()
+            except Exception:
+                pass
         try:
             estado_config.value = "Configuración guardada"
         except Exception:
@@ -375,8 +383,9 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception:
             pass
 
-    # Badges de estado por proveedor
+    # Badges y botones de prueba por proveedor
     badges_proveedor: dict[str, ft.Text] = {}
+    botones_probar_proveedor: dict[str, ft.Button] = {}
 
     def _badge_texto(clave: str) -> str:
         val = (campos_proveedor[clave].value or "").strip() if clave in campos_proveedor else ""
@@ -384,33 +393,93 @@ def construir_vista_config(ctx: dict) -> dict:
 
     def _actualizar_badge(clave: str) -> None:
         if clave in badges_proveedor:
-            badges_proveedor[clave].value = _badge_texto(clave)
-            badges_proveedor[clave].color = GREEN if (campos_proveedor[clave].value or "").strip() else MUTED
+            val = (campos_proveedor[clave].value or "").strip()
+            badges_proveedor[clave].value = "Cargada" if val else "Vacía"
+            badges_proveedor[clave].color = GREEN if val else MUTED
+            badges_proveedor[clave].tooltip = None
             try:
                 page.update()
             except Exception:
                 pass
 
     def _probar_proveedor(clave: str) -> None:
-        def _worker():
-            try:
-                key = (campos_proveedor[clave].value or "").strip()
-                if not key:
-                    if clave in badges_proveedor:
-                        badges_proveedor[clave].value = "Error"
-                    mostrar_toast(f"{clave}: key vacía", tipo="error", page=page)
-                else:
-                    if clave in badges_proveedor:
-                        badges_proveedor[clave].value = "OK"
-                    mostrar_toast(f"{clave}: OK", page=page)
-            except Exception as ex:
-                if clave in badges_proveedor:
-                    badges_proveedor[clave].value = "Error"
-                mostrar_toast(f"{clave}: {ex}", tipo="error", page=page)
+        key = (campos_proveedor[clave].value or "").strip()
+        if not key:
+            if clave in badges_proveedor:
+                badges_proveedor[clave].value = "✗ Vacía"
+                badges_proveedor[clave].color = RED
+                badges_proveedor[clave].tooltip = "Pegá una API key antes de probar"
+            mostrar_toast(f"{clave}: pegá una API key primero", tipo="error", page=page)
             try:
                 page.update()
             except Exception:
                 pass
+            return
+
+        if clave in badges_proveedor:
+            badges_proveedor[clave].value = "Verificando…"
+            badges_proveedor[clave].color = GOLD
+            badges_proveedor[clave].tooltip = None
+        btn_p = botones_probar_proveedor.get(clave)
+        if btn_p is not None:
+            btn_p.disabled = True
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        extra_val = {}
+        if clave == "cloudflare_token":
+            extra_val["cloudflare_account"] = (campos_proveedor["cloudflare_account"].value or "").strip()
+
+        def _worker():
+            ok = False
+            motivo = "Error al verificar"
+            try:
+                import ia_clientes as _iac
+                ok, motivo = _iac.validar_api_key_proveedor(clave, key, extra=extra_val)
+            except Exception as ex:
+                ok, motivo = False, str(ex)[:110] or "Error al verificar"
+
+            def _aplicar_ui():
+                if btn_p is not None:
+                    btn_p.disabled = False
+                if ok:
+                    provs = config.setdefault("proveedores", {})
+                    if not isinstance(provs, dict):
+                        provs = {}
+                        config["proveedores"] = provs
+                    provs[clave] = key
+                    if clave == "cloudflare_token" and extra_val.get("cloudflare_account"):
+                        provs["cloudflare_account"] = extra_val["cloudflare_account"]
+                    try:
+                        guardar_config_fn(config)
+                    except Exception as ex_g:
+                        log_fn(f"[ERROR] No se pudo guardar la clave de {clave}: {ex_g}")
+                    if callable(on_config_guardada_fn):
+                        try:
+                            on_config_guardada_fn()
+                        except Exception:
+                            pass
+                    if clave in badges_proveedor:
+                        badges_proveedor[clave].value = "✓ Válida y guardada"
+                        badges_proveedor[clave].color = GREEN
+                        badges_proveedor[clave].tooltip = motivo
+                    mostrar_toast(f"{clave}: ✓ {motivo}", page=page)
+                    log_fn(f"[CONFIG] API key de {clave} validada y guardada en config.json.")
+                else:
+                    corto = motivo if len(motivo) <= 28 else motivo[:27] + "…"
+                    if clave in badges_proveedor:
+                        badges_proveedor[clave].value = f"✗ {corto}"
+                        badges_proveedor[clave].color = RED
+                        badges_proveedor[clave].tooltip = motivo
+                    mostrar_toast(f"{clave}: ✗ {motivo}", tipo="error", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_aplicar_ui)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -441,9 +510,11 @@ def construir_vista_config(ctx: dict) -> dict:
         btn_probar = ft.Button(
             content="Probar",
             height=32,
+            tooltip="Verifica la clave en vivo y la guarda automáticamente si es válida",
             style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8), padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
             on_click=lambda e, c=clave: _probar_proveedor(c),
         )
+        botones_probar_proveedor[clave] = btn_probar
         controles_fila: list[ft.Control] = [
             ft.Text(str(orden), width=20, size=12, color=MUTED),
             ft.Row(
@@ -502,9 +573,28 @@ def construir_vista_config(ctx: dict) -> dict:
     ]
 
     # Secundarios agrupados
+    badge_cf = ft.Text(
+        _badge_texto("cloudflare_token"),
+        size=11,
+        color=GREEN if (campos_proveedor["cloudflare_token"].value or "").strip() else MUTED,
+    )
+    badges_proveedor["cloudflare_token"] = badge_cf
+    btn_probar_cf = ft.Button(
+        content="Probar",
+        height=32,
+        tooltip="Verifica el token de Cloudflare y lo guarda si es válido",
+        style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8), padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
+        on_click=lambda e: _probar_proveedor("cloudflare_token"),
+    )
+    botones_probar_proveedor["cloudflare_token"] = btn_probar_cf
+    try:
+        campos_proveedor["cloudflare_token"].on_change = lambda e: _actualizar_badge("cloudflare_token")
+    except Exception:
+        pass
     fila_cf = ft.Row(
-        [campos_proveedor["cloudflare_account"], campos_proveedor["cloudflare_token"]],
+        [campos_proveedor["cloudflare_account"], campos_proveedor["cloudflare_token"], badge_cf, btn_probar_cf],
         spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
     for _c in ("cloudflare_account", "cloudflare_token", "sambanova", "nvidia", "mistral", "openrouter"):
         try:
@@ -882,7 +972,10 @@ def construir_vista_config(ctx: dict) -> dict:
                 return base64.b64encode(ruta_obs.read_bytes()).decode("ascii")
             except Exception:
                 pass
-        return generar_imagen_ref_lol_base64()
+        try:
+            return generar_imagen_ref_lol_base64(hd=True)
+        except TypeError:
+            return generar_imagen_ref_lol_base64()
 
     def _guardar_captura_obs_ref(origen) -> str:
         from PIL import Image as _I
@@ -1326,6 +1419,16 @@ def construir_vista_config(ctx: dict) -> dict:
                                 pass
                             _render_preview()
                             _actualizar_preview_encuadre()
+                            config["guia_paso_encuadre_ok"] = True
+                            try:
+                                guardar_config_fn(config)
+                            except Exception:
+                                pass
+                            if callable(on_config_guardada_fn):
+                                try:
+                                    on_config_guardada_fn()
+                                except Exception:
+                                    pass
                             mostrar_toast("Captura de OBS guardada como referencia", page=page)
 
                         dispatch_ui_fn(_upd)
@@ -1336,9 +1439,10 @@ def construir_vista_config(ctx: dict) -> dict:
 
             def _quitar_captura_click(_e=None):
                 _quitar_captura_obs_ref()
-                b64_def = generar_imagen_ref_lol_base64()
+                b64_def = _obtener_ref_encuadre_base64()
+                b64_def_hd = _obtener_ref_encuadre_hd_base64()
                 ref_state["b64"] = b64_def
-                ref_state["b64_hd"] = b64_def
+                ref_state["b64_hd"] = b64_def_hd
                 ref_img.src = base64.b64decode(b64_def) if b64_def else b""
                 btn_quitar_captura.visible = False
                 try:
@@ -2041,7 +2145,13 @@ def construir_vista_config(ctx: dict) -> dict:
                     _watermark_to_config()
                     config["mostrar_camara"] = bool(cam_switch.value)
                     config["mostrar_kda"] = bool(kda_switch.value)
+                    config["guia_paso_encuadre_ok"] = True
                     guardar_config_fn(config)
+                    if callable(on_config_guardada_fn):
+                        try:
+                            on_config_guardada_fn()
+                        except Exception:
+                            pass
                     try:
                         _actualizar_preview_encuadre()
                     except Exception:
@@ -2732,9 +2842,33 @@ def construir_vista_config(ctx: dict) -> dict:
     def _reabrir_onboarding_click(_e=None) -> None:
         try:
             from ui.onboarding import abrir_asistente_bienvenida
-            abrir_asistente_bienvenida(page, config, guardar_config_fn, log_fn=log_fn)
+            abrir_asistente_bienvenida(
+                page,
+                config,
+                guardar_config_fn,
+                aplicar_perfil_fn=aplicar_perfil_fn,
+                log_fn=log_fn,
+                on_completado_fn=lambda: (
+                    _sincronizar_proveedores_desde_config(),
+                    on_config_guardada_fn() if callable(on_config_guardada_fn) else None,
+                ),
+            )
         except Exception as ex_ob:
             log_fn(f"[ERROR] No se pudo abrir el asistente inicial: {ex_ob}")
+
+    def _mostrar_guia_rapida_click(_e=None) -> None:
+        config["guia_primer_clip_oculta"] = False
+        try:
+            guardar_config_fn(config)
+        except Exception:
+            pass
+        if callable(mostrar_guia_rapida_fn):
+            try:
+                mostrar_guia_rapida_fn()
+            except Exception:
+                pass
+        else:
+            mostrar_toast("Guía rápida reactivada en Procesar", page=page)
 
     def _ver_novedades_click(_e=None) -> None:
         try:
@@ -2745,9 +2879,14 @@ def construir_vista_config(ctx: dict) -> dict:
             log_fn(f"[ERROR] No se pudieron abrir las novedades: {ex_nv}")
 
     btn_reabrir_onboarding = ft.OutlinedButton(
-        content="Asistente inicial",
+        content="Volver a ver tutorial",
         icon=ft.Icons.WAVING_HAND_OUTLINED,
         on_click=_reabrir_onboarding_click,
+    )
+    btn_mostrar_guia = ft.OutlinedButton(
+        content="Mostrar guía rápida",
+        icon=ft.Icons.CHECKLIST_RTL,
+        on_click=_mostrar_guia_rapida_click,
     )
     btn_ver_novedades = ft.OutlinedButton(
         content="Ver novedades",
@@ -2764,7 +2903,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 ft.Text("Actualizaciones y diagnóstico", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
                 upd_texto_estado,
                 upd_progreso,
-                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico, btn_reabrir_onboarding, btn_ver_novedades], spacing=10, wrap=True),
+                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico, btn_reabrir_onboarding, btn_mostrar_guia, btn_ver_novedades], spacing=10, wrap=True),
                 diag_texto_estado,
             ],
             spacing=8,
@@ -3331,6 +3470,26 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception:
             pass
 
+    def _sincronizar_proveedores_desde_config() -> None:
+        try:
+            provs = config.get("proveedores") if isinstance(config.get("proveedores"), dict) else {}
+            for _k, _tf in campos_proveedor.items():
+                val = str(provs.get(_k, "") or "").strip()
+                _tf.value = val
+                if _k in badges_proveedor:
+                    badges_proveedor[_k].value = "Cargada" if val else "Vacía"
+                    badges_proveedor[_k].color = GREEN if val else MUTED
+                    badges_proveedor[_k].tooltip = None
+            _est_sync = _rg_cfg.obtener_estilo_texto_activo(config)
+            dd_fuente_texto.value = _est_sync["fuente"]
+            dd_estilo_tarjeta.value = _est_sync["estilo_tarjeta"]
+            try:
+                unsaved_indicator.visible = False
+            except Exception:
+                pass
+        except Exception:
+            pass
+
     return {
         "vista": vista_config,
         "chip_actualizacion": chip_actualizacion,
@@ -3338,6 +3497,7 @@ def construir_vista_config(ctx: dict) -> dict:
         "ir_seccion": _ir_seccion_config,
         "perfil_juego_dropdown": perfil_juego_dropdown,
         "sincronizar_layout_desde_config": _sincronizar_layout_desde_config,
+        "sincronizar_proveedores_desde_config": _sincronizar_proveedores_desde_config,
     }
 
 

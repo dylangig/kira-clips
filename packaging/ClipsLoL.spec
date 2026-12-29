@@ -41,6 +41,7 @@ a = Analysis(
         (str(ASSETS / 'fonts'), 'fuente/assets/fonts'),
         (str(ASSETS / 'kira_logo.png'), 'assets'),
         (str(ASSETS / 'icono.ico'), 'assets'),
+        (str(ASSETS / 'ref_encuadre_default.png'), 'assets'),
     ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas + yt_dlp_datas,
     hiddenimports=_COMMON_HIDDEN + [
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',

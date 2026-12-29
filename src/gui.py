@@ -1643,8 +1643,55 @@ def generar_preview_encuadre_base64(
 
 
 
-def _generar_imagen_ref_lol_base64():
-    """Genera una guía 640x360 estilizada simulando un HUD moderno de LoL 1080p."""
+_REF_ENCUADRE_B64_CACHE: dict[tuple[str, bool], str] = {}
+
+
+def _resolver_ref_encuadre_default_path() -> Path | None:
+    """Busca el asset oficial ref_encuadre_default.png (en fuente/assets o empaquetado PyInstaller)."""
+    candidatos = (
+        SCRIPT_DIR.parent / "assets" / "ref_encuadre_default.png",
+        SCRIPT_DIR / "assets" / "ref_encuadre_default.png",
+        _base_dir() / "assets" / "ref_encuadre_default.png",
+        Path(getattr(sys, "_MEIPASS", "")) / "assets" / "ref_encuadre_default.png",
+    )
+    for cand in candidatos:
+        try:
+            if cand.is_file() and cand.stat().st_size > 0:
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _generar_imagen_ref_lol_base64(hd: bool = False):
+    """Devuelve la imagen de referencia 16:9 default del Editor de Encuadre (asset oficial o fallback PIL)."""
+    ruta_asset = _resolver_ref_encuadre_default_path()
+    if ruta_asset is not None:
+        clave_cache = (str(ruta_asset), bool(hd))
+        cached = _REF_ENCUADRE_B64_CACHE.get(clave_cache)
+        if cached:
+            return cached
+        try:
+            if hd:
+                b64_hd = base64.b64encode(ruta_asset.read_bytes()).decode("ascii")
+                _REF_ENCUADRE_B64_CACHE[clave_cache] = b64_hd
+                return b64_hd
+            if TIENE_PIL and PILImage is not None:
+                resample = getattr(PILImage, "Resampling", None)
+                lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
+                with PILImage.open(ruta_asset) as im_def:
+                    im_640 = im_def.convert("RGB").resize((640, 360), lanczos)
+                    buf = io.BytesIO()
+                    im_640.save(buf, format="PNG")
+                    b64_640 = base64.b64encode(buf.getvalue()).decode("ascii")
+                    _REF_ENCUADRE_B64_CACHE[clave_cache] = b64_640
+                    return b64_640
+            b64_raw = base64.b64encode(ruta_asset.read_bytes()).decode("ascii")
+            _REF_ENCUADRE_B64_CACHE[clave_cache] = b64_raw
+            return b64_raw
+        except Exception:
+            pass
+
     if not TIENE_PIL or PILImage is None or PILImageDraw is None:
         return None
     try:
@@ -2888,6 +2935,8 @@ def main(page: ft.Page) -> None:
             "ir_a_fn": lambda idx: ir_a(idx),
             "ir_a_config_fn": lambda sec="Proveedores de IA": (ir_a(IDX_CONFIG), _ir_seccion_config(sec)),
             "idx_galeria": 1,
+            "idx_publicador": 2,
+            "clips_dir_fn": _clips_dir,
             "cargar_galeria_fn": lambda: cargar_galeria(),
         }
     )
@@ -2896,6 +2945,8 @@ def main(page: ft.Page) -> None:
     bombear_logs = _proc_ui["bombear_logs"]
     refrescar_vod_dropdown = _proc_ui["refrescar_vod_dropdown"]
     refrescar_requisitos_procesar = _proc_ui["refrescar_requisitos"]
+    refrescar_guia_rapida = _proc_ui["refrescar_guia_rapida"]
+    mostrar_guia_rapida = _proc_ui["mostrar_guia_rapida"]
     globals()["_CONSOLA_ACTUAL"] = estado.get("consola")
 
     # ---------------------------------------------------------- Vista 2: Galería
@@ -3030,12 +3081,19 @@ def main(page: ft.Page) -> None:
             "seleccionar_imagen_nativa_windows": seleccionar_imagen_nativa_windows,
             "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
             "notificar_escritorio": notificar_escritorio,
+            "on_config_guardada_fn": lambda: (
+                refrescar_requisitos_procesar(False),
+                refrescar_guia_rapida(False),
+            ),
+            "aplicar_perfil_fn": lambda pid, persistir=False: _aplicar_perfil_header(pid, persistir),
+            "mostrar_guia_rapida_fn": lambda: (mostrar_guia_rapida(), ir_a(IDX_PROCESAR)),
         }
     )
     vista_config = _cfg_ui["vista"]
     chip_actualizacion = _cfg_ui["chip_actualizacion"]
     _aplicar_resultado_update = _cfg_ui["aplicar_resultado_update"]
     _ir_seccion_config = _cfg_ui["ir_seccion"]
+    _sincronizar_proveedores_config = _cfg_ui["sincronizar_proveedores_desde_config"]
 
     # ---------------------------------------------------------- Vista 5: Estadísticas
     vista_estadisticas = construir_vista_estadisticas(
@@ -3121,6 +3179,10 @@ def main(page: ft.Page) -> None:
         if indice == IDX_PROCESAR:
             try:
                 refrescar_requisitos_procesar(False)
+            except Exception:
+                pass
+            try:
+                refrescar_guia_rapida(False)
             except Exception:
                 pass
         elif indice == IDX_PUBLICADOR:
@@ -3335,6 +3397,10 @@ def main(page: ft.Page) -> None:
             dd_cfg_pj = _cfg_ui.get("perfil_juego_dropdown")
             if dd_cfg_pj is not None:
                 dd_cfg_pj.value = pid
+        except Exception:
+            pass
+        try:
+            refrescar_guia_rapida(False)
         except Exception:
             pass
         try:
@@ -3558,12 +3624,32 @@ def main(page: ft.Page) -> None:
             debe_mostrar_onboarding,
         )
         if debe_mostrar_onboarding(config):
+            def _on_onboarding_completado() -> None:
+                try:
+                    _sincronizar_proveedores_config()
+                except Exception:
+                    pass
+                try:
+                    refrescar_requisitos_procesar(False)
+                except Exception:
+                    pass
+                try:
+                    refrescar_guia_rapida(False)
+                except Exception:
+                    pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
             abrir_asistente_bienvenida(
                 page,
                 config,
                 guardar_config,
                 aplicar_perfil_fn=_aplicar_perfil_header,
                 log_fn=log,
+                on_completado_fn=_on_onboarding_completado,
+                dispatch_ui_fn=_dispatch_ui,
             )
         elif debe_mostrar_novedades(config, _app_ver_lbl):
             abrir_dialogo_novedades(page, config, _app_ver_lbl, guardar_config)
