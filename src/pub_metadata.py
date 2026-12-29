@@ -15,7 +15,70 @@ _DEBATE_TRIGGERS_TIKTOK = (
 
 _SHORTS_TAGS_PUB = ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage")
 _RE_TAG_TEXTO = re.compile(r"#[A-Za-z0-9Á-ÿ_]+")
+_RE_YT_CTRL_INVIS = re.compile(r"[\x00-\x1f\x7f\u200b-\u200f\u202a-\u202e\ufeff]")
 _SECCIONES = ("TÍTULO:", "DESCRIPCIÓN / RAZÓN:", "HASHTAGS:")
+
+
+def _truncar_utf16(texto: str, max_units: int = 100) -> str:
+    """Trunca un string para que no supere ``max_units`` unidades UTF-16 (límite real de YouTube)."""
+    if len(texto.encode("utf-16-le")) // 2 <= max_units:
+        return texto
+    out: list[str] = []
+    usados = 0
+    for ch in texto:
+        u = len(ch.encode("utf-16-le")) // 2
+        if usados + u > max_units:
+            break
+        out.append(ch)
+        usados += u
+    recortado = "".join(out).rstrip()
+    # Si cortó en medio de una palabra larga, retroceder al último espacio razonable
+    if " " in recortado and len(recortado) < len(texto):
+        ult_esp = recortado.rfind(" ")
+        if ult_esp >= max(10, int(len(recortado) * 0.6)):
+            recortado = recortado[:ult_esp].rstrip(" -·:|,;")
+    return recortado
+
+
+def sanitizar_titulo_youtube(titulo: Any, fallback: str = "") -> str:
+    """Sanitiza un título para cumplir estrictamente con YouTube Data API v3 (evita 400 invalidTitle).
+
+    - Quita '<' y '>' (prohibidos por YouTube en snippet.title).
+    - Quita caracteres de control / invisibles y saltos de línea.
+    - Garantiza <= 100 unidades UTF-16 (emojis cuentan como 2 unidades) y no vacío.
+    """
+    def _limpiar_uno(raw: Any) -> str:
+        s = "" if raw is None else str(raw)
+        s = _RE_YT_CTRL_INVIS.sub(" ", s)
+        s = s.replace("<", "").replace(">", "")
+        s = re.sub(r"\s+", " ", s).strip()
+        if s.lower() in ("none", "null", "undefined", "nan"):
+            return ""
+        # Debe tener al menos un carácter alfanumérico real
+        if not any(ch.isalnum() for ch in s):
+            return ""
+        s = _truncar_utf16(s, 100).strip()
+        return s if any(ch.isalnum() for ch in s) else ""
+
+    limpio = _limpiar_uno(titulo)
+    if limpio:
+        return limpio
+    fb_raw = str(fallback or "").replace("_", " ").replace("-", " ")
+    fb_raw = re.sub(r"^Clip\s*\d+\s*", "", fb_raw, flags=re.IGNORECASE).strip()
+    limpio_fb = _limpiar_uno(fb_raw)
+    if limpio_fb:
+        return limpio_fb
+    return "Gameplay Highlight"
+
+
+def sanitizar_descripcion_youtube(descripcion: Any) -> str:
+    """Sanitiza una descripción para YouTube Data API v3 (quita '<', '>' y controles, tope 5000 chars)."""
+    s = "" if descripcion is None else str(descripcion)
+    s = s.replace("\r\n", "\n").replace("\r", "\n")
+    s = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ufeff]", "", s)
+    s = s.replace("<", "").replace(">", "")
+    s = s.strip()
+    return _truncar_utf16(s, 4950) if len(s) > 4950 else s
 
 try:
     import titulos_ia as _titulos_ia_default
@@ -365,13 +428,12 @@ def leer_metadata_impl(
     if not saved_yt_title:
         saved_yt_title = (titulo or "").strip()
     if copy_titulo_yt:
-        yt_title = copy_titulo_yt.strip()[:100]
+        yt_title_raw = copy_titulo_yt.strip()
     elif saved_yt_title:
-        yt_title = saved_yt_title[:100]
+        yt_title_raw = saved_yt_title
     else:
-        yt_title = titulo.strip()[:100]
-    if not yt_title:
-        yt_title = base_name.replace("_", " ").replace("-", " ").strip() or base_name
+        yt_title_raw = titulo.strip()
+    yt_title = sanitizar_titulo_youtube(yt_title_raw, fallback=base_name)
 
     cfg_pub = {}
     try:

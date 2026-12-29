@@ -1812,6 +1812,7 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
 
         yt_slot_idx = 0
         tt_slot_idx = 0
+        ambas_activas = (not solo_youtube) and (not solo_tiktok)
 
         tiktok_context = None
         tiktok_page = None
@@ -1821,6 +1822,12 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                 clave = _clave_clip(clip)
                 meta = leer_metadata(clip)
                 print(f"\n🎬 Clip: {clave}")
+
+                entrada_clip_ini = registro.get("clips", {}).get(clave)
+                ya_en_yt_ini = _estado_de_plataforma(entrada_clip_ini, "youtube") in _ESTADOS_COMPLETADOS_COLA
+                ya_en_tt_ini = _estado_de_plataforma(entrada_clip_ini, "tiktok") in _ESTADOS_COMPLETADOS_COLA
+                es_clip_nuevo_ambas = ambas_activas and (not forzar) and (not ya_en_yt_ini) and (not ya_en_tt_ini)
+                yt_fallo_este_clip = False
 
                 with _contexto_upload_clip(clip, meta):
                     # YouTube
@@ -1851,6 +1858,8 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                             pass
                         elif not youtube_disponible(registro):
                             print(f"   YouTube: cuota diaria alcanzada ({_max_publicaciones_dia()}). Queda pendiente para mañana.")
+                        elif es_clip_nuevo_ambas and not tiktok_disponible(registro):
+                            print("   YouTube: se pospone este clip nuevo porque TikTok ya alcanzó su cupo diario (evita desfase entre redes).")
                         else:
                             yt_programar, yt_slot = _extraer_item_plan(yt_plan, yt_slot_idx)
                             if dry_run:
@@ -1893,6 +1902,7 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                         _guardar_ultimo_slot(registro, "youtube", ahora_plan)
                                     print(f"   YouTube: {res['estado']} -> {res.get('url')}")
                                 except Exception as e:
+                                    yt_fallo_este_clip = True
                                     registro["clips"][clave]["youtube"] = {
                                         "estado": "error", "error": str(e), "fecha": _ahora_iso(), "plataforma": "youtube",
                                     }
@@ -1936,8 +1946,12 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                 omitir_tt = True
                         if omitir_tt:
                             pass
+                        elif yt_fallo_este_clip and es_clip_nuevo_ambas and programar_activo:
+                            print("   TikTok: se pospone este clip porque falló en YouTube (evita desfase de turnos entre redes).")
                         elif not forzar and not tiktok_disponible(registro):
                             print(f"   TikTok: cuota diaria alcanzada ({_max_publicaciones_tiktok_dia()}). Queda pendiente para mañana.")
+                        elif es_clip_nuevo_ambas and (not yt_fallo_este_clip) and (not _estado_de_plataforma(registro.get("clips", {}).get(clave), "youtube") in _ESTADOS_COMPLETADOS_COLA) and not youtube_disponible(registro):
+                            print("   TikTok: se pospone este clip nuevo porque YouTube ya alcanzó su cupo diario (evita desfase entre redes).")
                         else:
                             tt_programar, tt_slot = _extraer_item_plan(tt_plan, tt_slot_idx)
                             if dry_run:

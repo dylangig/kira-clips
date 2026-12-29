@@ -248,12 +248,12 @@ def test_clip_parcial_tiktok_visible_en_cola_y_badge_parcial(tmp_path):
     for item in pub_ui["lista_cola"].controls:
         textos_cola.extend(_extraer_textos_ft(item))
 
-    assert "Montaje_Kalista_2" in textos_cola
+    assert "Montaje Kalista 2" in textos_cola
     assert "Parcial (falta YT)" in textos_cola
-    assert "Clip_Falta_TT" in textos_cola
+    assert "Clip Falta TT" in textos_cola
     assert "Parcial (falta TT)" in textos_cola
-    assert "Clip_Pendiente" in textos_cola
-    assert "Clip_Completo" not in textos_cola
+    assert "Clip Pendiente" in textos_cola
+    assert "Clip Completo" not in textos_cola
 
 
 def test_montaje_sin_score_y_parciales_no_sufren_inanicion(monkeypatch, tmp_path):
@@ -340,6 +340,94 @@ def test_montaje_sin_score_y_parciales_no_sufren_inanicion(monkeypatch, tmp_path
 
     publicador.publicar_clips(ruta=cola, solo_youtube=True)
     assert subidos_yt == ["Montaje_Parcial_Viejo", "Clip_Parcial_Hoy"]
+
+
+def test_sanitizar_titulo_youtube_evita_invalid_title():
+    from pub_metadata import sanitizar_titulo_youtube
+
+    # Quita < y > (prohibidos por YouTube Data API v3)
+    t1 = sanitizar_titulo_youtube("Ashe > todos <1v5>")
+    assert "<" not in t1 and ">" not in t1
+    assert "Ashe" in t1
+
+    # Vacío / solo símbolos / None -> usa fallback limpio sin 'Clip_04_'
+    assert (
+        sanitizar_titulo_youtube("   <> \n\t ", fallback="Clip_04_Quadra_kill_limpia_con_Ashe_en_teamfight")
+        == "Quadra kill limpia con Ashe en teamfight"
+    )
+    assert sanitizar_titulo_youtube("None", fallback="") == "Gameplay Highlight"
+
+    # Emojis cuentan como 2 unidades UTF-16: nunca debe pasar de 100 unidades UTF-16
+    largo_emoji = ("🔥" * 10) + ("A" * 95)
+    t_trunc = sanitizar_titulo_youtube(largo_emoji)
+    assert len(t_trunc.encode("utf-16-le")) // 2 <= 100
+
+
+def test_error_youtube_en_lote_programado_no_desfasa_tiktok(monkeypatch, tmp_path):
+    """Reproduce el caso del tester: 5 clips con --cada-horas 6 y tope 2/día.
+    Si Clip 1 falla en YouTube, TikTok no se adelanta solo y Clips 2 y 3 quedan 100% sincronizados."""
+    cola = tmp_path / "Clips_Para_Publicar"
+    nombres = [
+        ("Clip_01_FallaYT", 9.9),
+        ("Clip_02_Ok", 9.5),
+        ("Clip_03_Ok", 9.0),
+        ("Clip_04_Extra", 8.5),
+    ]
+    for nom, sc in nombres:
+        d = cola / nom
+        d.mkdir(parents=True)
+        (d / "video.mp4").write_bytes(b"mp4")
+        (d / "metadata.json").write_text(json.dumps({"titulo": nom, "score": sc}), encoding="utf-8")
+
+    reg_path = tmp_path / "publicaciones.json"
+    reg_path.write_text(
+        json.dumps({"clips": {}, "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0}}),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
+    monkeypatch.setattr(publicador, "LOCK_PATH", tmp_path / "publicador.lock")
+    monkeypatch.setattr(
+        publicador,
+        "_config_publicador",
+        lambda: {"max_publicaciones_dia": 2, "max_publicaciones_tiktok_dia": 2, "intervalo_horas": 6, "mover_al_publicar": False},
+    )
+    monkeypatch.setattr(publicador, "reconciliar_y_guardar", lambda: 0)
+
+    class _FakePW:
+        def start(self):
+            return self
+        def stop(self):
+            pass
+
+    fake_ctx = MagicMock()
+    fake_ctx.new_page.return_value = MagicMock()
+    monkeypatch.setattr(publicador, "_abrir_contexto_tiktok", lambda pw: fake_ctx)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", types.SimpleNamespace(sync_playwright=lambda: _FakePW()))
+
+    subidos_yt = []
+    subidos_tt = []
+
+    def _fake_yt(clip, metadata=None, programar=None, programado_para=None, **kw):
+        nom = Path(clip).name
+        if nom == "Clip_01_FallaYT":
+            raise RuntimeError("HttpError 400 invalidTitle")
+        subidos_yt.append((nom, bool(programar)))
+        return {"estado": "programado" if programar else "publicado", "video_id": nom, "url": f"https://yt/{nom}", "plataforma": "youtube"}
+
+    def _fake_tt(clip, metadata=None, programar=None, fecha_programada=None, **kw):
+        nom = Path(clip).name
+        subidos_tt.append((nom, bool(programar)))
+        return {"estado": "programado" if programar else "publicado", "url": f"https://tt/{nom}", "plataforma": "tiktok"}
+
+    monkeypatch.setattr(publicador, "subir_youtube", _fake_yt)
+    monkeypatch.setattr(publicador, "subir_tiktok", _fake_tt)
+
+    publicador.publicar_clips(ruta=cola, cada_horas=6, dry_run=False)
+
+    # Ambas redes publicaron EXACTAMENTE los mismos clips en el mismo orden y con los mismos turnos (inmediato, programado)
+    assert subidos_yt == [("Clip_02_Ok", False), ("Clip_03_Ok", True)]
+    assert subidos_tt == [("Clip_02_Ok", False), ("Clip_03_Ok", True)]
 
 
 

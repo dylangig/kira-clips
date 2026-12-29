@@ -16,11 +16,18 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.3"
+APP_VERSION = "4.7.4"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.4": (
+        "Fix de títulos rechazados en YouTube (invalidTitle) y sincronización YouTube/TikTok",
+        [
+            "Los títulos y descripciones ahora se limpian automáticamente antes de subir a YouTube (sin < >, caracteres invisibles ni exceso de 100 unidades con emojis), con reintento automático seguro.",
+            "En colas programadas con ambas redes activas, si un clip nuevo falla en YouTube o una red alcanza su tope diario, la otra espera para evitar el desfase de 1 clip entre YouTube y TikTok.",
+        ],
+    ),
     "4.7.3": (
         "Interfaz simplificada en toda la app y correcciones en Configuración y Videos Largos",
         [

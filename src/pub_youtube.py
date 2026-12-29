@@ -9,6 +9,8 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from pub_metadata import sanitizar_descripcion_youtube, sanitizar_titulo_youtube
+
 
 def _pub():
     """Referencia tardía al módulo publicador para preservar monkeypatch en tests."""
@@ -326,8 +328,12 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
 
         from googleapiclient.http import MediaFileUpload
 
-        yt_title = metadata["youtube_titulo"]
-        yt_desc = metadata["youtube_descripcion"]
+        fallback_nombre = entrada.stem if entrada.is_file() else entrada.name
+        yt_title = sanitizar_titulo_youtube(
+            metadata.get("youtube_titulo") or metadata.get("titulo") or "",
+            fallback=fallback_nombre,
+        )
+        yt_desc = sanitizar_descripcion_youtube(metadata.get("youtube_descripcion", ""))
         hashtags = metadata.get("hashtags", "")
 
         body = {
@@ -360,14 +366,42 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
                     base = base.replace(tzinfo=timezone.utc)
             body["status"]["publishAt"] = base.strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
-        media = MediaFileUpload(str(video_para_subir), chunksize=10 * 1024 * 1024, resumable=True)
-        request = youtube.videos().insert(part="snippet,status", body=body, media_body=media)
+        def _ejecutar_insert(body_req: dict):
+            nonlocal media
+            if media is not None:
+                try:
+                    fd_prev = getattr(media, "_fd", None)
+                    if fd_prev is not None and not fd_prev.closed:
+                        fd_prev.close()
+                except Exception:
+                    pass
+            media = MediaFileUpload(str(video_para_subir), chunksize=10 * 1024 * 1024, resumable=True)
+            request = youtube.videos().insert(part="snippet,status", body=body_req, media_body=media)
+            resp_local = None
+            while resp_local is None:
+                status, resp_local = request.next_chunk()
+                if status:
+                    print(f"   YouTube upload: {int(status.progress() * 100)}%")
+            return resp_local
 
-        response = None
-        while response is None:
-            status, response = request.next_chunk()
-            if status:
-                print(f"   YouTube upload: {int(status.progress() * 100)}%")
+        try:
+            response = _ejecutar_insert(body)
+        except Exception as e_ins:
+            err_txt = str(e_ins).lower()
+            if "invalidtitle" in err_txt or "invalid or empty video title" in err_txt:
+                # Reintento único automático con título seguro alfanumérico derivado del nombre del clip
+                titulo_seguro = sanitizar_titulo_youtube("", fallback=fallback_nombre)
+                titulo_ascii = "".join(ch for ch in titulo_seguro if ch.isalnum() or ch in " .,!?-").strip()[:80]
+                if not titulo_ascii or titulo_ascii == body["snippet"]["title"]:
+                    titulo_ascii = "Gameplay Highlight"
+                print(
+                    f"   ⚠️ [YouTube] Título rechazado por la API ({body['snippet']['title']!r}). "
+                    f"Reintentando con título seguro: {titulo_ascii!r}"
+                )
+                body["snippet"]["title"] = titulo_ascii
+                response = _ejecutar_insert(body)
+            else:
+                raise
 
         video_id = response.get("id")
         url = f"https://www.youtube.com/shorts/{video_id}" if video_id else ""
