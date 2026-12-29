@@ -16,11 +16,20 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.2"
+APP_VERSION = "4.7.3"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.3": (
+        "Interfaz simplificada en toda la app y correcciones en Configuración y Videos Largos",
+        [
+            "Publicador más limpio: muestra solo título, portada y 2 botones principales, con descripción/TikTok/comentario en un desplegable opcional y tarjetas clicables para conectar YouTube y TikTok.",
+            "Procesar despejado: consola técnica colapsable, pasos en lenguaje claro y menú lateral agrupado en Flujo principal (1-2-3) y Extras.",
+            "Galería y Videos Largos simplificados: botón directo Enviar a Publicador bajo el reproductor, base de miniatura (campeón, skin e ítems) siempre accesible arriba y cortes legibles por minuto de partida.",
+            "Corregidos el error visual en Opciones avanzadas de corte, los presets duplicados/SoloBoom en Encuadre y la persistencia del modelo de reconocimiento de voz al reiniciar.",
+        ],
+    ),
     "4.7.2": (
         "Nuevo asistente inicial, validación real de API Keys, guía rápida y encuadre default real",
         [

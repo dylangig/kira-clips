@@ -1,5 +1,6 @@
 """ui/estadisticas.py — Vista Estadísticas (dashboard Hextech de métricas YouTube y TikTok Analytics)."""
 
+from pathlib import Path
 import threading
 import time
 
@@ -25,7 +26,9 @@ from ui.tema import (
     SURFACE,
     SURFACE_ALT,
     TEXT,
+    abrir_dialogo,
     boton,
+    cerrar_dialogo,
     titulo_seccion,
 )
 
@@ -464,8 +467,9 @@ def construir_vista_estadisticas(
         threading.Thread(target=_worker_aprender, daemon=True).start()
 
     btn_est_aprender = boton(
-        "Aprender de top clips",
+        "Mejorar IA con mis mejores clips",
         icono=ft.Icons.AUTO_AWESOME,
+        tooltip="Analiza tus videos más vistos y guarda lo que funcionó en Tu estilo",
         on_click=aprender_de_top_click,
     )
     btn_est_actualizar = boton(
@@ -480,72 +484,27 @@ def construir_vista_estadisticas(
         on_click=lambda e: abrir_url_fn(TIKTOK_ANALYTICS_URL),
     )
 
-    # Inicializar estado vacío
-    _renderizar_tabla()
-
-    cabecera = ft.Row(
-        [
-            ft.Column(
-                [
-                    titulo_seccion("Métricas del canal", ft.Icons.BAR_CHART),
-                    est_estado,
-                ],
-                spacing=3,
-                tight=True,
-            ),
-            ft.Row(
-                [
-                    orden_dropdown,
-                    btn_est_aprender,
-                    btn_tiktok_studio,
-                    btn_est_actualizar,
-                ],
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-        ],
-        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-    )
-
-    fila_kpis = ft.Row(
-        [
-            _tarjeta_kpi("Vistas totales", "vistas", ft.Icons.VISIBILITY, GOLD),
-            _tarjeta_kpi("Me gusta", "likes", ft.Icons.THUMB_UP, CYAN),
-            _tarjeta_kpi("Comentarios", "comentarios", ft.Icons.CHAT_BUBBLE_OUTLINE, GREEN),
-            _tarjeta_kpi("Videos publicados", "videos", ft.Icons.SMART_DISPLAY, GOLD),
-        ],
-        spacing=10,
-    )
-
-    # ------------------------------------------------------------------ Importar CSV + Insights
-    ana_ruta = ft.TextField(
-        hint_text="Ruta a CSV o ZIP de TikTok Studio / YouTube Studio (varias separadas con |)",
-        expand=True,
-        dense=True,
-        text_size=12,
-        height=40,
-        filled=True,
-        fill_color=SURFACE_ALT,
-    )
+    # ------------------------------------------------------------------ Importar datos (modal limpio)
+    archivos_importar: list[str] = []
+    ana_archivo_lbl = ft.Text("Ningún archivo elegido todavía.", size=12, color=MUTED, expand=True)
     ana_estado = ft.Text("", size=11.5, color=MUTED)
-    ana_insights = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=170)
+    ana_insights = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=180)
 
     def _pintar_insights(update: bool = True) -> None:
         ana_insights.controls.clear()
         if _analytics is None:
-            ana_insights.controls.append(ft.Text("Módulo de analytics no disponible.", size=12, color=RED))
+            ana_insights.controls.append(ft.Text("Módulo de análisis no disponible.", size=12, color=RED))
         else:
             try:
                 ins = _analytics.generar_insights_analytics(base_dir=analytics_base_dir)
             except Exception as ex:
-                ins = {"hay_datos": False, "recomendaciones": [f"No se pudieron calcular insights: {ex}"]}
+                ins = {"hay_datos": False, "recomendaciones": [f"No se pudieron calcular recomendaciones: {ex}"]}
             r = ins.get("resumen") or {}
             if r:
                 ana_insights.controls.append(
                     ft.Text(
                         f"{ins.get('n_clips', 0)} clips · {_num(r.get('vistas_total'))} vistas · "
-                        f"prom. {_num(r.get('prom_vistas'))} · engagement {r.get('engagement_pct', 0)}%",
+                        f"prom. {_num(r.get('prom_vistas'))} · interacción {r.get('engagement_pct', 0)}%",
                         size=12.5, weight=ft.FontWeight.BOLD, color=TEXT,
                     )
                 )
@@ -570,20 +529,25 @@ def construir_vista_estadisticas(
                 pass
 
     def _importar_csv(e=None) -> None:
-        rutas = [x.strip() for x in str(ana_ruta.value or "").split("|") if x.strip()]
-        if not rutas:
-            ana_estado.value = "Indicá la ruta de un CSV o ZIP exportado."
+        if not archivos_importar:
+            ana_estado.value = "Primero elegí un archivo descargado de TikTok Studio o YouTube Studio."
             ana_estado.color = RED
-            page.update()
+            try:
+                page.update()
+            except Exception:
+                pass
             return
         if _analytics is None:
-            ana_estado.value = "Módulo de analytics no disponible."
+            ana_estado.value = "Módulo de análisis no disponible."
             ana_estado.color = RED
-            page.update()
+            try:
+                page.update()
+            except Exception:
+                pass
             return
         nuevos = act = vinc = regs = 0
         errores: list[str] = []
-        for ruta in rutas:
+        for ruta in archivos_importar:
             res = _analytics.importar_csv(ruta, base_dir=analytics_base_dir)
             nuevos += res.get("nuevos", 0)
             act += res.get("actualizados", 0)
@@ -595,7 +559,7 @@ def construir_vista_estadisticas(
             ana_estado.color = RED
         else:
             ana_estado.value = (
-                f"Importados {regs} registros ({nuevos} nuevos, {act} actualizados, {vinc} vinculados a tus clips)."
+                f"Listo: {regs} registros analizados ({nuevos} nuevos, {act} actualizados, {vinc} vinculados a tus clips)."
             )
             ana_estado.color = GREEN
         _pintar_insights(update=False)
@@ -604,25 +568,64 @@ def construir_vista_estadisticas(
         except Exception:
             pass
 
+    def _elegir_archivo_stats_nativo() -> list[str]:
+        import os as _os
+        if _os.name == "nt":
+            try:
+                import ctypes
+                class _OFNW(ctypes.Structure):
+                    _fields_ = [
+                        ("lStructSize", ctypes.c_uint), ("hwndOwner", ctypes.c_void_p),
+                        ("hInstance", ctypes.c_void_p), ("lpstrFilter", ctypes.c_wchar_p),
+                        ("lpstrCustomFilter", ctypes.c_wchar_p), ("nMaxCustFilter", ctypes.c_uint),
+                        ("nFilterIndex", ctypes.c_uint), ("lpstrFile", ctypes.c_wchar_p),
+                        ("nMaxFile", ctypes.c_uint), ("lpstrFileTitle", ctypes.c_wchar_p),
+                        ("nMaxFileTitle", ctypes.c_uint), ("lpstrInitialDir", ctypes.c_wchar_p),
+                        ("lpstrTitle", ctypes.c_wchar_p), ("Flags", ctypes.c_uint),
+                        ("nFileOffset", ctypes.c_ushort), ("nFileExtension", ctypes.c_ushort),
+                        ("lpstrDefExt", ctypes.c_wchar_p), ("lCustData", ctypes.c_void_p),
+                        ("lpfnHook", ctypes.c_void_p), ("lpTemplateName", ctypes.c_wchar_p),
+                        ("pvReserved", ctypes.c_void_p), ("dwReserved", ctypes.c_uint),
+                        ("FlagsEx", ctypes.c_uint),
+                    ]
+                buf = ctypes.create_unicode_buffer(4096)
+                ofn = _OFNW()
+                ofn.lStructSize = ctypes.sizeof(_OFNW)
+                ofn.lpstrFilter = "Exportaciones (*.csv;*.zip)\0*.csv;*.zip\0Todos (*.*)\0*.*\0"
+                ofn.lpstrFile = ctypes.cast(buf, ctypes.c_wchar_p)
+                ofn.nMaxFile = 4096
+                ofn.lpstrTitle = "Elegí el archivo de estadísticas de TikTok o YouTube"
+                ofn.Flags = 0x00080000 | 0x00001000
+                if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)) and buf.value:
+                    return [buf.value]
+                return []
+            except Exception:
+                pass
+        try:
+            import tkinter as tk
+            from tkinter import filedialog
+
+            raiz = tk.Tk()
+            raiz.withdraw()
+            raiz.attributes("-topmost", True)
+            sel = filedialog.askopenfilenames(
+                title="Elegí CSV/ZIP de TikTok o YouTube Studio",
+                filetypes=[("CSV o ZIP", "*.csv *.zip"), ("Todos", "*.*")],
+            )
+            raiz.destroy()
+            return list(sel or [])
+        except Exception:
+            return []
+
     def _examinar_csv(e=None) -> None:
         def _worker():
-            try:
-                import tkinter as tk
-                from tkinter import filedialog
-
-                raiz = tk.Tk()
-                raiz.withdraw()
-                raiz.attributes("-topmost", True)
-                sel = filedialog.askopenfilenames(
-                    title="Elegí CSV/ZIP de TikTok o YouTube Studio",
-                    filetypes=[("CSV o ZIP", "*.csv *.zip"), ("Todos", "*.*")],
-                )
-                raiz.destroy()
-            except Exception:
-                sel = ()
+            sel = _elegir_archivo_stats_nativo()
             if sel:
                 def _aplicar():
-                    ana_ruta.value = "|".join(sel)
+                    archivos_importar[:] = sel
+                    nombres = ", ".join(Path(p).name for p in sel)
+                    ana_archivo_lbl.value = f"Seleccionado: {nombres}"
+                    ana_archivo_lbl.color = TEXT
                     try:
                         page.update()
                     except Exception:
@@ -632,37 +635,111 @@ def construir_vista_estadisticas(
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    panel_analytics = ft.Container(
-        bgcolor=SURFACE,
-        border=ft.Border.all(1, BORDER),
-        border_radius=12,
-        padding=14,
-        content=ft.Column(
-            [
-                titulo_seccion("Analytics CSV e Insights", ft.Icons.INSIGHTS),
-                ft.Row(
+    def _abrir_modal_importar(e=None) -> None:
+        _pintar_insights(update=False)
+        dlg_imp = ft.AlertDialog(
+            modal=False,
+            bgcolor=SURFACE,
+            shape=ft.RoundedRectangleBorder(radius=14),
+            title=titulo_seccion("Importar estadísticas (TikTok / YouTube)", ft.Icons.UPLOAD_FILE),
+            content=ft.Container(
+                width=540,
+                content=ft.Column(
                     [
-                        ana_ruta,
-                        boton("Examinar", icono=ft.Icons.FOLDER_OPEN, on_click=_examinar_csv),
-                        boton("Importar CSV (TikTok / YT)", icono=ft.Icons.UPLOAD_FILE, primario=True, on_click=_importar_csv),
+                        ft.Container(
+                            bgcolor=SURFACE_ALT,
+                            border=ft.Border.all(1, BORDER),
+                            border_radius=10,
+                            padding=10,
+                            content=ft.Text(
+                                "1. En TikTok Studio o YouTube Studio, tocá Exportar datos (te descarga un .csv o .zip).\n"
+                                "2. Elegí ese archivo con el botón de abajo.\n"
+                                "3. Tocá «Importar y analizar» para ver qué duración, campeón y ganchos te funcionan mejor.",
+                                size=11.5,
+                                color=MUTED,
+                            ),
+                        ),
+                        ft.Row(
+                            [
+                                boton("Elegir archivo", icono=ft.Icons.FOLDER_OPEN, on_click=_examinar_csv),
+                                ana_archivo_lbl,
+                            ],
+                            spacing=10,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Row(
+                            [
+                                boton("Importar y analizar", icono=ft.Icons.INSIGHTS, primario=True, on_click=_importar_csv),
+                            ],
+                            spacing=8,
+                        ),
+                        ana_estado,
+                        ft.Divider(height=1, color=BORDER),
+                        ft.Text("Recomendaciones según tus datos", size=12, weight=ft.FontWeight.BOLD, color=TEXT),
+                        ana_insights,
                     ],
-                    spacing=8,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=10,
+                    tight=True,
                 ),
-                ana_estado,
-                ana_insights,
+            ),
+            actions=[
+                ft.TextButton("Cerrar", on_click=lambda _ev: cerrar_dialogo(dlg_imp, page)),
             ],
-            spacing=8,
-            tight=True,
-        ),
+        )
+        abrir_dialogo(dlg_imp, page)
+
+    btn_importar_datos = boton(
+        "Importar datos",
+        icono=ft.Icons.UPLOAD_FILE,
+        tooltip="Importar archivo exportado de TikTok Studio o YouTube Studio para ver recomendaciones",
+        on_click=_abrir_modal_importar,
     )
-    _pintar_insights(update=False)
+
+    # Inicializar estado vacío
+    _renderizar_tabla()
+
+    cabecera = ft.Row(
+        [
+            ft.Column(
+                [
+                    titulo_seccion("Métricas del canal", ft.Icons.BAR_CHART),
+                    est_estado,
+                ],
+                spacing=3,
+                tight=True,
+            ),
+            ft.Row(
+                [
+                    orden_dropdown,
+                    btn_est_aprender,
+                    btn_importar_datos,
+                    btn_tiktok_studio,
+                    btn_est_actualizar,
+                ],
+                spacing=8,
+                wrap=True,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        wrap=True,
+    )
+
+    fila_kpis = ft.Row(
+        [
+            _tarjeta_kpi("Vistas totales", "vistas", ft.Icons.VISIBILITY, GOLD),
+            _tarjeta_kpi("Me gusta", "likes", ft.Icons.THUMB_UP, CYAN),
+            _tarjeta_kpi("Comentarios", "comentarios", ft.Icons.CHAT_BUBBLE_OUTLINE, GREEN),
+            _tarjeta_kpi("Videos publicados", "videos", ft.Icons.SMART_DISPLAY, GOLD),
+        ],
+        spacing=10,
+    )
 
     vista_estadisticas = ft.Column(
         [
             cabecera,
             fila_kpis,
-            panel_analytics,
             contenido_tabla_host,
         ],
         spacing=14,

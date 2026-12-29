@@ -403,3 +403,79 @@ def test_onboarding_instancia_pasos_sin_errores():
     assert isinstance(dlg, ft.AlertDialog)
 
 
+def test_publicador_formatear_titulo_cola_limpio():
+    from ui.publicador import formatear_titulo_cola_ui
+
+    assert formatear_titulo_cola_ui("Clip_02_Akali_vs_Gwen_Solokill_Top") == "#02 · Akali vs Gwen Solokill Top"
+    assert formatear_titulo_cola_ui("Clip_03_Algo", {"titulo_corto": "Pentakill en Baron"}) == "#03 · Pentakill en Baron"
+    assert formatear_titulo_cola_ui("Clip_01_Test", {"titulo": "Clip 1 - Solo kill limpio"}) == "#01 · Solo kill limpio"
+
+
+def test_config_persiste_whisper_y_filtra_presets_y_mojibake(tmp_path, monkeypatch):
+    from ui.config import construir_vista_config
+
+    monkeypatch.delenv("WHISPER_CPP_MODEL", raising=False)
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    cfg = {
+        "proveedores": {"gemini": "k"},
+        "perfil_juego": "lol",
+        "whisper_modelo": "ggml-large-v3-turbo.bin",
+        "layout_presets": {
+            "Clásico LoL v2 (Gameplay 69%)": {"mostrar_camara": True, "mostrar_kda": True},
+            "ClÃ¡sico LoL v2 (Gameplay 69%)": {"mostrar_camara": True, "mostrar_kda": True},
+            "SoloBoom (CÃ¡mara + KDA + Gameplay)": {"mostrar_camara": True, "mostrar_kda": True},
+            "Valorant (Killfeed + Cámara)": {"mostrar_camara": True, "mostrar_kda": True},
+            "TFT (Tablero + Cámara)": {"mostrar_camara": True, "mostrar_kda": False},
+        },
+        "layout_preset": "ClÃ¡sico LoL v2 (Gameplay 69%)",
+    }
+    ctx = {
+        "page": page,
+        "config": cfg,
+        "cargar_config": lambda: dict(cfg),
+        "guardar_config": lambda d: None,
+        "aplicar_perfil_retencion": lambda d: d,
+        "limpiar_respaldos_recorte": lambda: 0.0,
+        "abrir_en_explorador": lambda p: None,
+        "base_dir_fn": lambda: tmp_path,
+        "clips_dir_fn": lambda: tmp_path / "Clips_Listos",
+        "eventos_dir_fn": lambda: tmp_path / "Eventos_LoL",
+        "log_fn": lambda *a, **k: None,
+        "dispatch_ui_fn": lambda fn, *a, **k: fn(*a, **k),
+        "ir_a_fn": lambda idx: None,
+        "idx_config": 6,
+        "ControladorDiagramaEncuadre": gui.ControladorDiagramaEncuadre,
+        "generar_imagen_ref_lol_base64": gui._generar_imagen_ref_lol_base64,
+        "renderizar_preview_encuadre_base64": gui._renderizar_preview_encuadre_base64,
+        "seleccionar_imagen_nativa_windows": lambda: None,
+    }
+    cfg_ui = construir_vista_config(ctx)
+
+    # 1) Mojibake y SoloBoom eliminados, layout_preset normalizado
+    assert "ClÃ¡sico LoL v2 (Gameplay 69%)" not in cfg["layout_presets"]
+    assert "SoloBoom (CÃ¡mara + KDA + Gameplay)" not in cfg["layout_presets"]
+    assert not any("soloboom" in k.lower() for k in cfg["layout_presets"])
+    assert cfg["layout_preset"] == "Clásico LoL v2 (Gameplay 69%)"
+
+    # 2) Whisper respeta config['whisper_modelo'] al abrir y pasa a entorno_desde_config
+    env_cfg = gui.entorno_desde_config(cfg)
+    assert env_cfg.get("WHISPER_CPP_MODEL") == "ggml-large-v3-turbo.bin"
+
+    # 3) Verificar que ningún ft.Dropdown con expand=True vive dentro de ft.Row(wrap=True)
+    def _recorrer(ctrl, en_wrap=False):
+        if ctrl is None:
+            return
+        es_wrap = isinstance(ctrl, ft.Row) and bool(getattr(ctrl, "wrap", False))
+        if en_wrap and isinstance(ctrl, ft.Dropdown):
+            assert not getattr(ctrl, "expand", False), f"Dropdown expand=True dentro de Row(wrap=True): {ctrl.label}"
+        c = getattr(ctrl, "content", None)
+        if c is not None:
+            _recorrer(c, en_wrap=es_wrap or en_wrap)
+        for it in getattr(ctrl, "controls", None) or []:
+            _recorrer(it, en_wrap=es_wrap or (en_wrap and not isinstance(ctrl, ft.Column)))
+
+    _recorrer(cfg_ui["vista"])
+
+

@@ -43,6 +43,26 @@ from ui.tema import (
 _ESTADOS_COMPLETADOS_UI = ("publicado", "programado", "published", "scheduled")
 
 
+def formatear_titulo_cola_ui(clave: str, meta: dict | None = None) -> str:
+    """Formatea el nombre de un clip en la cola de publicación en texto limpio (sin guiones bajos técnicos)."""
+    raw = str(clave or "").strip()
+    m_num = re.match(r"^Clip[\s_]*(\d+)[\s_:\-·]*(.*)$", raw, flags=re.IGNORECASE)
+    prefijo = f"#{int(m_num.group(1)):02d} · " if m_num else ""
+    resto = m_num.group(2) if m_num else raw
+
+    titulo_meta = ""
+    if isinstance(meta, dict):
+        titulo_meta = str(meta.get("titulo_corto") or meta.get("titulo") or "").strip()
+        if titulo_meta:
+            titulo_meta = re.sub(r"^Clip[\s_]*\d+[\s_:\-·]*", "", titulo_meta, flags=re.IGNORECASE).strip()
+
+    base = titulo_meta or resto.replace("_", " ")
+    base = re.sub(r"\s+", " ", base).strip(" -·:_")
+    if not base:
+        return raw or "Clip"
+    return f"{prefijo}{base}" if prefijo and not base.startswith("#") else base
+
+
 def normalizar_plataformas_objetivo_ui(plataformas_objetivo=None) -> set[str]:
     """Devuelve el conjunto de plataformas objetivo activas ('youtube', 'tiktok' o ambas)."""
     if isinstance(plataformas_objetivo, (list, tuple, set)):
@@ -387,14 +407,14 @@ def construir_vista_publicador(ctx: dict) -> dict:
     pub_prog_titulo = ft.Text("Próximos programados (0)", size=12, weight=ft.FontWeight.W_600, color=TEXT)
     pub_hist_titulo = ft.Text("Historial ya subidos (0)", size=12, weight=ft.FontWeight.W_600, color=MUTED)
 
-    pub_titulo = campo("Título YouTube", expand=True)
+    pub_titulo = campo("Título del video (YouTube)", expand=True)
     pub_contador = ft.Text("0/90", size=11, weight=ft.FontWeight.W_600, color=MUTED)
     pub_sin_guardar = ft.Text("Sin guardar", size=11, weight=ft.FontWeight.W_600, color=AMBER, visible=False)
     pub_descripcion = ft.TextField(
-        label="Descripción YouTube",
+        label="Descripción (YouTube)",
         multiline=True,
-        min_lines=4,
-        max_lines=8,
+        min_lines=3,
+        max_lines=6,
         expand=True,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         filled=True,
@@ -410,10 +430,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
         },
     )
     pub_caption = ft.TextField(
-        label="Caption TikTok",
+        label="Texto para TikTok",
         multiline=True,
-        min_lines=4,
-        max_lines=8,
+        min_lines=3,
+        max_lines=6,
         expand=True,
         content_padding=ft.Padding.symmetric(horizontal=12, vertical=10),
         filled=True,
@@ -429,12 +449,12 @@ def construir_vista_publicador(ctx: dict) -> dict:
         },
     )
     pub_comentario_yt = campo(
-        "1er comentario (YouTube auto / TikTok copiar)",
-        hint_text="Pregunta corta de debate (ej. ¿Skill issue o champ roto?)",
+        "Primer comentario (YouTube auto / TikTok copiar)",
+        hint_text="Pregunta corta para generar comentarios (ej. ¿Skill issue o champ roto?)",
         expand=True,
     )
     pub_comentar_yt = ft.Checkbox(
-        label="Auto-comentar en YT",
+        label="Publicar comentario automático en YouTube",
         value=True,
         active_color=GOLD,
         check_color="#FFFFFF",
@@ -447,12 +467,12 @@ def construir_vista_publicador(ctx: dict) -> dict:
     _sug_comentario_idx = {"i": 0}
 
     pub_campeon = campo(
-        "Campeón / Contexto del clip",
+        "Contexto / Campeón (para mejorar sugerencias de IA)",
         expand=True,
     )
 
     pub_texto_portada = campo(
-        "Texto de portada",
+        "Texto en la portada",
         expand=True,
     )
     pub_portada_placeholder = ft.Container(
@@ -505,7 +525,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
     pub_opciones_row = ft.Row(wrap=True, spacing=6)
     pub_opciones_actuales: list = []
-    pub_badge_ia = ft.Text("Modo local", size=11.5, color=AMBER, tooltip="")
+    pub_badge_ia = ft.Text("Textos automáticos", size=11.5, color=MUTED, tooltip="")
 
     def actualizar_contador_pub(e=None) -> None:
         n = len(pub_titulo.value or "")
@@ -1139,25 +1159,26 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 continue  # ya subido/programado en todas las redes objetivo: se ve en sus secciones propias
             dur_lbl_txt = ""
             dur_ctrl: ft.Text | None = None
+            meta_fila: dict | None = None
             try:
                 vp_fila = _video_path_pub(clip)
                 if vp_fila is not None and vp_fila.is_file():
                     st_f = vp_fila.stat()
                     cache_k = (str(vp_fila), float(st_f.st_mtime), int(st_f.st_size))
                     d_fila = _cola_dur_cache.get(cache_k)
-                    if d_fila is None:
-                        # Intentar lectura rápida de metadata.json sin lanzar ffprobe en el hilo UI
-                        jp_f = (vp_fila.parent / "metadata.json")
-                        if jp_f.is_file():
-                            try:
-                                dm_f = json.loads(jp_f.read_text(encoding="utf-8"))
-                                if isinstance(dm_f, dict) and dm_f.get("duracion"):
+                    jp_f = (vp_fila.parent / "metadata.json")
+                    if jp_f.is_file():
+                        try:
+                            dm_f = json.loads(jp_f.read_text(encoding="utf-8"))
+                            if isinstance(dm_f, dict):
+                                meta_fila = dm_f
+                                if d_fila is None and dm_f.get("duracion"):
                                     d_cand = float(dm_f["duracion"])
                                     if d_cand > 0:
                                         d_fila = d_cand
                                         _cola_dur_cache[cache_k] = d_fila
-                            except Exception:
-                                pass
+                        except Exception:
+                            pass
                     if d_fila is not None and d_fila > 0:
                         dur_lbl_txt = f"{d_fila:.1f} s"
                         dur_ctrl = ft.Text(dur_lbl_txt, size=10.5, color=MUTED)
@@ -1166,6 +1187,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         pendientes_dur.append((vp_fila, cache_k, dur_ctrl))
             except Exception:
                 dur_ctrl = None
+            titulo_cola_limpio = formatear_titulo_cola_ui(clave, meta_fila)
             fila_meta_cola: list[ft.Control] = [_badge_elemento(clave, badge_texto, badge_color)]
             if dur_ctrl is not None:
                 fila_meta_cola.append(dur_ctrl)
@@ -1174,6 +1196,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 border=ft.Border.all(1, BORDER),
                 border_radius=10,
                 ink=True,
+                tooltip=clave,
                 padding=ft.Padding.symmetric(horizontal=10, vertical=8),
                 on_click=lambda e, c=clip: seleccionar_clip_cola(c),
                 content=ft.Row(
@@ -1190,7 +1213,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         ft.Column(
                             [
                                 ft.Text(
-                                    clave,
+                                    titulo_cola_limpio,
                                     size=12,
                                     weight=ft.FontWeight.W_500,
                                     color=TEXT,
@@ -2028,8 +2051,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
                                 pub_badge_ia.color = GREEN
                                 pub_badge_ia.tooltip = ""
                             else:
-                                pub_badge_ia.value = "Modo local"
-                                pub_badge_ia.color = AMBER
+                                pub_badge_ia.value = "Textos automáticos"
+                                pub_badge_ia.color = MUTED
                                 pub_badge_ia.tooltip = first.get("error_ia") or ""
                         except Exception:
                             pass
@@ -2829,11 +2852,11 @@ def construir_vista_publicador(ctx: dict) -> dict:
         )
         abrir_dialogo(dlg, page)
 
-    btn_ajustes_pub = ft.IconButton(
-        icon=ft.Icons.TUNE,
-        icon_color=GOLD,
-        tooltip="Ajustes de publicación (intervalo, plataformas, estilo, CTA, hashtags)",
+    btn_ajustes_pub = boton(
+        "Ajustes",
+        icono=ft.Icons.TUNE,
         on_click=abrir_ajustes_pub,
+        tooltip="Horarios, plataformas, visibilidad y automatización",
     )
     menu_mas_pub = ft.PopupMenuButton(
         icon=ft.Icons.MORE_VERT,
@@ -2861,7 +2884,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
             [
                 ft.Row(
                     [
-                        ft.Container(content=titulo_seccion("Cola pendiente / errores", ft.Icons.QUEUE), expand=True),
+                        ft.Container(content=titulo_seccion("Clips listos para publicar", ft.Icons.QUEUE), expand=True),
                         ft.Row(
                             [
                                 ft.IconButton(
@@ -2948,14 +2971,14 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     content=ft.Icon(ft.Icons.EDIT_NOTE, size=28, color=GOLD),
                 ),
                 ft.Text(
-                    "Elegí un clip de la cola para editar su copy y portada",
+                    "Elegí un clip de la lista para revisar su título y portada",
                     size=14,
                     weight=ft.FontWeight.BOLD,
                     color=TEXT,
                     text_align=ft.TextAlign.CENTER,
                 ),
                 ft.Text(
-                    "Ajustá el título de YouTube, descripción, caption de TikTok y vista previa 9:16 antes de publicar.",
+                    "Podés editar el título y la portada o dejar los textos que ya preparó la IA y tocar Arrancar.",
                     size=12,
                     color=MUTED,
                     text_align=ft.TextAlign.CENTER,
@@ -2968,9 +2991,47 @@ def construir_vista_publicador(ctx: dict) -> dict:
         ),
     )
 
+    pub_detalles_opcionales = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Editar descripción, TikTok y comentario (opcional)", size=12.5, weight=ft.FontWeight.W_600, color=TEXT),
+            subtitle=ft.Text("Ya vienen completados automáticamente; abrilo solo si querés cambiarlos.", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=6),
+            controls=[
+                ft.Column(
+                    [
+                        pub_campeon,
+                        ft.Row([pub_descripcion, pub_caption], spacing=10, expand=True),
+                        ft.Row([pub_comentario_yt], spacing=8),
+                        ft.Row(
+                            [
+                                btn_sugerir_comentario,
+                                btn_copiar_comentario,
+                                boton("Rellenar pregunta y hashtags", icono=ft.Icons.TAG, on_click=rellenar_cta_hashtags, height=38),
+                            ],
+                            spacing=8,
+                            wrap=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        pub_comentar_yt,
+                    ],
+                    spacing=10,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
     pub_inspector_cuerpo = ft.Column(
             [
-                ft.Row([titulo_seccion("Inspector de Copy", ft.Icons.EDIT), pub_badge_ia], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
+                ft.Row([titulo_seccion("Editar publicación", ft.Icons.EDIT), pub_badge_ia], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ft.Row(
                     [
                         ft.Column(
@@ -2991,21 +3052,9 @@ def construir_vista_publicador(ctx: dict) -> dict:
                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                 ),
                                 pub_texto_portada,
-                                pub_campeon,
-                                ft.Row([pub_descripcion, pub_caption], spacing=10, expand=True),
-                                ft.Row([pub_comentario_yt], spacing=8),
-                                ft.Row(
-                                    [
-                                        btn_sugerir_comentario,
-                                        btn_copiar_comentario,
-                                        pub_comentar_yt,
-                                    ],
-                                    spacing=8,
-                                    wrap=True,
-                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                ),
                                 pub_opciones_row,
                                 pub_portada_aviso,
+                                pub_detalles_opcionales,
                             ],
                             expand=6,
                             spacing=10,
@@ -3044,16 +3093,15 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     [
                         ft.Row(
                             [
-                                boton("Guardar Texto", icono=ft.Icons.SAVE, primario=True, on_click=guardar_texto_cola),
-                                (btn_regen_gancho := boton("Regenerar Gancho", icono=ft.Icons.AUTO_AWESOME, on_click=regenerar_gancho)),
-                                boton("Rellenar CTA y Hashtags", icono=ft.Icons.TAG, on_click=rellenar_cta_hashtags),
+                                boton("Guardar cambios", icono=ft.Icons.SAVE, primario=True, on_click=guardar_texto_cola),
+                                (btn_regen_gancho := boton("Regenerar con IA", icono=ft.Icons.AUTO_AWESOME, on_click=regenerar_gancho)),
                             ],
                             spacing=10, run_spacing=8, wrap=True, expand=True,
                         ),
                         ft.Row(
                             [
                                 boton("Devolver a Galería", icono=ft.Icons.UNDO, on_click=quitar_de_cola),
-                                (btn_eliminar_def := boton("Eliminar definitivo", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola())),
+                                (btn_eliminar_def := boton("Eliminar", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola())),
                             ],
                             spacing=10, run_spacing=8, wrap=True,
                         ),
@@ -3146,16 +3194,19 @@ def construir_vista_publicador(ctx: dict) -> dict:
         yt_tope_alcanzado = max_yt > 0 and hoy_yt >= max_yt
         tt_tope_alcanzado = max_tt > 0 and hoy_tt >= max_tt
 
-        def _card(nombre, icono, ok):
-            acento = GREEN if ok else MUTED
+        def _card(nombre, icono, ok, on_click_fn):
+            acento = GREEN if ok else GOLD
             return ft.Container(
                 bgcolor=SURFACE,
                 border=ft.Border.all(
                     1,
-                    ft.Colors.with_opacity(0.35, GREEN) if ok else BORDER,
+                    ft.Colors.with_opacity(0.35, GREEN) if ok else ft.Colors.with_opacity(0.42, GOLD),
                 ),
                 border_radius=12,
                 padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                ink=True,
+                tooltip=f"{nombre} conectado · clic para reconectar" if ok else f"Hacé clic para conectar tu cuenta de {nombre}",
+                on_click=lambda _e, fn=on_click_fn: fn(),
                 content=ft.Row(
                     [
                         ft.Container(
@@ -3167,8 +3218,11 @@ def construir_vista_publicador(ctx: dict) -> dict:
                             content=ft.Icon(icono, size=16, color=acento),
                         ),
                         ft.Text(nombre, size=12.5, weight=ft.FontWeight.BOLD, color=TEXT),
-                        badge_estado("Conectado" if ok else "Desconectado", acento,
-                                     ft.Icons.CHECK_CIRCLE if ok else ft.Icons.LINK_OFF),
+                        badge_estado(
+                            "Conectado" if ok else "Conectar",
+                            acento,
+                            ft.Icons.CHECK_CIRCLE if ok else ft.Icons.LINK,
+                        ),
                     ],
                     spacing=8,
                     tight=True,
@@ -3253,8 +3307,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
             ),
         )
         pub_status_host.controls = [
-            _card("YouTube", ft.Icons.SMART_DISPLAY, yt_ok),
-            _card("TikTok", ft.Icons.MUSIC_NOTE, tt_ok),
+            _card("YouTube", ft.Icons.SMART_DISPLAY, yt_ok, conectar_youtube),
+            _card("TikTok", ft.Icons.MUSIC_NOTE, tt_ok, conectar_tiktok),
             resumen,
         ]
         try:
@@ -3327,4 +3381,5 @@ __all__ = [
     "normalizar_plataformas_objetivo_ui",
     "clip_completado_en_plataformas",
     "calcular_estado_badge_cola",
+    "formatear_titulo_cola_ui",
 ]

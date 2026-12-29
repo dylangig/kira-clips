@@ -1435,9 +1435,42 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
     _poblar_filas_subtitulos([])
 
+    glosario_colapsable = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Diccionario de nombres personalizados (opcional)", size=12, weight=ft.FontWeight.W_600, color=MUTED),
+            subtitle=ft.Text("Corregí palabras que la voz escribe mal (ej: yaso=Yasuo).", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=10, top=4),
+            controls=[
+                ft.Column(
+                    [
+                        sub_txt_glosario,
+                        ft.Row(
+                            [
+                                boton("Cargar diccionario", icono=ft.Icons.MENU_BOOK, on_click=_cargar_glosario_ui),
+                                boton("Guardar diccionario", icono=ft.Icons.SAVE, on_click=_guardar_glosario_ui),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
     tarjeta_subtitulos_iconos = tarjeta(
-        titulo_seccion("Subtítulos tipo burbuja con avatar de campeón", ft.Icons.CLOSED_CAPTION),
-        subtitulo("Elegí fuente, estilo, qué campeón dice cada línea y aplicá directo para verlo en el clip."),
+        titulo_seccion("Subtítulos con avatar de campeón", ft.Icons.CLOSED_CAPTION),
+        subtitulo("Elegí fuente, estilo, qué campeón habla en cada frase y aplicá para verlo en el clip."),
         ft.Row(
             [
                 sub_dd_fuente,
@@ -1472,24 +1505,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ),
         ft.Row(
             [
-                boton("Cargar .srt", icono=ft.Icons.DOWNLOAD, on_click=_cargar_srt_clip_editor),
-                boton("Aplicar burbujas al video", icono=ft.Icons.AUTO_FIX_HIGH, primario=True, on_click=_aplicar_subtitulos_iconos_click),
+                boton("Recargar subtítulos", icono=ft.Icons.DOWNLOAD, on_click=_cargar_srt_clip_editor),
+                boton("Aplicar subtítulos al video", icono=ft.Icons.AUTO_FIX_HIGH, primario=True, on_click=_aplicar_subtitulos_iconos_click),
                 sub_ring,
                 ft.Container(content=sub_estado_lbl, expand=True),
             ],
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
-        ft.Divider(height=1, color=BORDER),
-        sub_txt_glosario,
-        ft.Row(
-            [
-                boton("Cargar glosario", icono=ft.Icons.MENU_BOOK, on_click=_cargar_glosario_ui),
-                boton("Guardar glosario_lol.json", icono=ft.Icons.SAVE, on_click=_guardar_glosario_ui),
-            ],
-            spacing=8,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
+        glosario_colapsable,
         padding=12,
     )
 
@@ -2830,7 +2854,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         expand=True,
     )
     ed_puntos_field = campo(
-        "Puntos de zoom (segundos, separados por coma)",
+        "Momentos de zoom (en segundos, o usá los botones de abajo)",
         hint_text="ej. 8.5, 14.2",
         expand=True,
     )
@@ -3315,7 +3339,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         on_click=_lanzar_preview_edicion,
     )
     btn_ed_generar = boton(
-        "Generar versión _vN",
+        "Aplicar efectos (copia segura)",
         icono=ft.Icons.AUTO_FIX_HIGH,
         primario=True,
         on_click=_lanzar_generar_version,
@@ -3333,8 +3357,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
         border_radius=12,
         padding=ft.Padding.symmetric(horizontal=8, vertical=2),
         content=ft.ExpansionTile(
-            title=titulo_seccion("Edición rápida (v2)", ft.Icons.ZOOM_IN),
-            subtitle=ft.Text("Zoom de impacto, foco interactivo y efectos no destructivos (_vN)", size=11, color=MUTED),
+            title=titulo_seccion("Zoom y efectos de impacto", ft.Icons.ZOOM_IN),
+            subtitle=ft.Text("Hacé zoom en los mejores momentos sin modificar tu clip original.", size=11, color=MUTED),
             expanded=True,
             dense=True,
             icon_color=GOLD,
@@ -4500,12 +4524,65 @@ def construir_vista_galeria(ctx: dict) -> dict:
     )
     btn_elegir_vod_hab.visible = False
 
-    tarjeta_habilidades_corte = tarjeta(
-        titulo_seccion("Habilidades del HUD (Q/W/E/R)", ft.Icons.SPORTS_ESPORTS),
-        lbl_hab_estado,
-        hab_casts_lista,
-        ft.Row([btn_detectar_hab, btn_aplicar_hab, btn_quitar_hab, btn_elegir_vod_hab], spacing=8, wrap=True),
-        padding=12,
+    tarjeta_habilidades_corte = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        content=ft.ExpansionTile(
+            title=titulo_seccion("Íconos de habilidades Q/W/E/R (opcional)", ft.Icons.SPORTS_ESPORTS),
+            subtitle=ft.Text("Detecta qué habilidades tiraste para mostrarlas en pantalla.", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=6),
+            controls=[
+                ft.Column(
+                    [
+                        lbl_hab_estado,
+                        hab_casts_lista,
+                        ft.Row([btn_detectar_hab, btn_aplicar_hab, btn_quitar_hab, btn_elegir_vod_hab], spacing=8, wrap=True),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
+    audio_gritos_colapsable = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Audio y volumen de gritos (opcional)", size=12, weight=ft.FontWeight.W_600, color=MUTED),
+            subtitle=ft.Text("Detectá picos fuertes, limitá el volumen o agregá aviso.", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=10, top=4),
+            controls=[
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                boton("Detectar gritos", icono=ft.Icons.VOLUME_UP, on_click=_detectar_gritos_click),
+                                boton("Limitar picos", icono=ft.Icons.EQUALIZER, on_click=_limitar_picos_click),
+                                boton("Aviso 'Bajá el vol'", icono=ft.Icons.WARNING_AMBER, on_click=_quemar_warning_click),
+                            ],
+                            spacing=8,
+                            wrap=True,
+                        ),
+                        lbl_audio_gritos,
+                    ],
+                    spacing=6,
+                    tight=True,
+                ),
+            ],
+        ),
     )
 
     gal_tab_corte = ft.Column(
@@ -4536,17 +4613,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     ],
                     spacing=4,
                 ),
-                ft.Divider(height=1, color=BORDER),
-                ft.Row(
-                    [
-                        boton("Detectar gritos", icono=ft.Icons.VOLUME_UP, on_click=_detectar_gritos_click),
-                        boton("Limitar picos", icono=ft.Icons.EQUALIZER, on_click=_limitar_picos_click),
-                        boton("Warning 'Bajá el vol'", icono=ft.Icons.WARNING_AMBER, on_click=_quemar_warning_click),
-                    ],
-                    spacing=8,
-                    wrap=True,
-                ),
-                lbl_audio_gritos,
+                audio_gritos_colapsable,
                 padding=12,
             ),
             tarjeta_habilidades_corte,
@@ -4627,7 +4694,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                             on_click=lambda e: abrir_en_explorador(clip_actual["carpeta"] or _clips_dir()),
                         ),
                         ft.TextButton(
-                            content="Copiar metadata",
+                            content="Copiar textos",
                             icon=ft.Icons.CONTENT_COPY,
                             icon_color=MUTED,
                             style=ft.ButtonStyle(color=MUTED),
@@ -4655,9 +4722,20 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         ft.Column(
                             [
                                 player_host,
+                                boton(
+                                    "Enviar a Publicador",
+                                    icono=ft.Icons.SEND_ROUNDED,
+                                    primario=True,
+                                    width=252,
+                                    on_click=lambda e: (
+                                        enviar_clip_a_cola_fn(clip_actual["carpeta"], page)
+                                        if clip_actual.get("carpeta")
+                                        else mostrar_toast("Elegí un clip de la lista primero", tipo="error", page=page)
+                                    ),
+                                ),
                                 ft.Row(
                                     [
-                                        boton("Ver todos seguidos", icono=ft.Icons.QUEUE_PLAY_NEXT, on_click=reproducir_todos),
+                                        boton("Ver todos seguidos", icono=ft.Icons.QUEUE_PLAY_NEXT, expand=True, on_click=reproducir_todos),
                                     ],
                                     spacing=8,
                                 ),

@@ -146,22 +146,22 @@ def construir_vista_config(ctx: dict) -> dict:
             ft.DropdownOption(key="candidatos", text="Candidatos (rápido y barato)"),
             ft.DropdownOption(key="completo", text="Completo (toda la transcripción)"),
         ],
-        expand=True,
+        width=320,
     )
     vision_switch = ft.Switch(
-        label="Verificar jugadas con visión",
+        label="Revisar jugadas mirando el video (IA visual)",
         value=bool(config.get("vision", True)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     max_clips_field = campo(
-        "Máx. clips por VOD",
+        "Máx. clips por video",
         value=str(config.get("max_clips_por_vod", 20)),
         width=185,
     )
     max_clips_ayuda = ft.Text("0 = sin límite", size=11, color=MUTED)
     perfil_juego_dropdown = ft.Dropdown(
-        label="Perfil de juego",
+        label="Juego principal",
         value=str(config.get("perfil_juego", "lol") or "lol"),
         filled=True,
         fill_color=SURFACE_ALT,
@@ -178,6 +178,7 @@ def construir_vista_config(ctx: dict) -> dict:
         options=[
             ft.DropdownOption(key="lol", text="League of Legends"),
             ft.DropdownOption(key="valorant", text="Valorant"),
+            ft.DropdownOption(key="tft", text="Teamfight Tactics (TFT)"),
             ft.DropdownOption(key="generico", text="Otro juego (genérico)"),
         ],
         width=260,
@@ -188,19 +189,19 @@ def construir_vista_config(ctx: dict) -> dict:
         width=260,
     )
     quemar_gancho_switch = ft.Switch(
-        label="Quemar gancho video",
+        label="Mostrar título / gancho arriba del clip",
         value=bool(config.get("quemar_gancho_video", True)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     quemar_cta_switch = ft.Switch(
-        label="Quemar CTA cierre",
+        label="Mostrar pregunta de cierre al final",
         value=bool(config.get("quemar_cta_cierre", True)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     modo_margen_manual_switch = ft.Switch(
-        label="Modo margen manual (exportar limpio sin textos para recortar primero)",
+        label="Exportar limpio sin textos (para recortar primero a mano)",
         value=bool(config.get("modo_margen_manual", False)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
@@ -259,13 +260,13 @@ def construir_vista_config(ctx: dict) -> dict:
     modo_margen_manual_switch.on_change = lambda _e: _sincronizar_margen_manual(True, desde_toggle=True)
     _sincronizar_margen_manual(False, desde_toggle=False)
     normalizar_audio_switch = ft.Switch(
-        label="Normalizar volumen de clips (-14 LUFS para Shorts/TikTok)",
+        label="Nivelar volumen automático (ideal para Shorts y TikTok)",
         value=bool(config.get("normalizar_audio_clips", False)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     ab_layout_dropdown = ft.Dropdown(
-        label="Variante de diseño A/B",
+        label="Alternar diseño entre días (prueba A/B)",
         value=config.get("ab_layout", "off"),
         filled=True,
         fill_color=SURFACE_ALT,
@@ -280,10 +281,10 @@ def construir_vista_config(ctx: dict) -> dict:
         text_size=13,
         label_style=ft.TextStyle(size=12, color=MUTED),
         options=[
-            ft.DropdownOption(key="off", text="off"),
-            ft.DropdownOption(key="alternar_por_dia", text="alternar_por_dia"),
+            ft.DropdownOption(key="off", text="Desactivado"),
+            ft.DropdownOption(key="alternar_por_dia", text="Alternar por día"),
         ],
-        width=220,
+        width=260,
     )
     estado_config = ft.Text("", size=12, color=GREEN)
 
@@ -333,6 +334,13 @@ def construir_vista_config(ctx: dict) -> dict:
         config["max_clips_por_vod"] = max_clips_val
         config["perfil_juego"] = str(perfil_juego_dropdown.value or "lol").strip().lower()
         config["campeon_manual"] = str(campeon_manual_field.value or "").strip()
+        try:
+            _wm_sel = str(dd_whisper_modelo.value or "").strip()
+            if _wm_sel and (_dir_whisper_modelos() / _wm_sel).is_file():
+                config["whisper_modelo"] = _wm_sel
+                os.environ["WHISPER_CPP_MODEL"] = _wm_sel
+        except Exception:
+            pass
         # Encuadre y overlay
         try:
             config["layout_preset"] = preset_dropdown.value
@@ -626,7 +634,7 @@ def construir_vista_config(ctx: dict) -> dict:
     )
 
     score_label = ft.Text(
-        f"Score mínimo de viralidad: {float(score_slider.value):.1f} / 10",
+        f"Exigencia de jugadas: {float(score_slider.value):.1f} / 10 (más alto = solo mejores momentos)",
         size=12,
         color=MUTED,
     )
@@ -638,7 +646,7 @@ def construir_vista_config(ctx: dict) -> dict:
 
     def _upd_score_label(e=None):
         try:
-            score_label.value = f"Score mínimo de viralidad: {float(score_slider.value):.1f} / 10"
+            score_label.value = f"Exigencia de jugadas: {float(score_slider.value):.1f} / 10 (más alto = solo mejores momentos)"
         except Exception:
             pass
         try:
@@ -670,36 +678,62 @@ def construir_vista_config(ctx: dict) -> dict:
     vision_switch.active_color = GOLD
 
     btn_perfil_retencion = boton(
-        "Aplicar perfil Retención (15-27s)",
+        "Usar ajuste recomendado (15–27s)",
         icono=ft.Icons.AUTO_AWESOME,
         on_click=lambda e: aplicar_perfil_retencion_click(),
     )
+    parametros_avanzados_tile = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Opciones avanzadas de corte", size=12.5, weight=ft.FontWeight.W_600, color=TEXT),
+            subtitle=ft.Text("Separación entre clips, análisis sin logger, IA visual y modo manual.", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=6),
+            controls=[
+                ft.Column(
+                    [
+                        separacion_label,
+                        separacion_slider,
+                        ft.Row(
+                            [modo_dropdown, campeon_manual_field],
+                            spacing=10,
+                            wrap=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        vision_switch,
+                        modo_margen_manual_switch,
+                        ab_layout_dropdown,
+                    ],
+                    spacing=10,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
     tarjeta_parametros = tarjeta(
         titulo_seccion("Parámetros de corte", ft.Icons.TUNE),
+        subtitulo("Elegí cuántos clips querés por video y si llevarán textos y volumen nivelado."),
         score_label,
         score_slider,
-        separacion_label,
-        separacion_slider,
         ft.Row(
             [
-                modo_dropdown,
+                perfil_juego_dropdown,
                 ft.Column([max_clips_field, max_clips_ayuda], spacing=2),
             ],
-            spacing=10,
+            spacing=12,
+            wrap=True,
             vertical_alignment=ft.CrossAxisAlignment.START,
         ),
-        ft.Row(
-            [perfil_juego_dropdown, campeon_manual_field],
-            spacing=10,
-            wrap=True,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        vision_switch,
         ft.Column([fila_quemar_textos, lbl_margen_bloqueo], spacing=2, tight=True),
-        modo_margen_manual_switch,
         normalizar_audio_switch,
-        ab_layout_dropdown,
         btn_perfil_retencion,
+        parametros_avanzados_tile,
         max_width=880,
     )
 
@@ -741,7 +775,7 @@ def construir_vista_config(ctx: dict) -> dict:
         abrir_dialogo(dlg, page)
 
     btn_limpiar_respaldos = boton(
-        "Limpiar respaldos de recorte (.orig.mp4)",
+        "Limpiar respaldos temporales",
         icono=ft.Icons.DELETE_SWEEP,
         on_click=lambda e: limpiar_respaldos_click(),
     )
@@ -762,8 +796,8 @@ def construir_vista_config(ctx: dict) -> dict:
     auto_logger_switch.on_change = _on_auto_logger
 
     tarjeta_respaldos = tarjeta(
-        titulo_seccion("Respaldos de recorte", ft.Icons.HISTORY),
-        subtitulo("Elimina los archivos *.orig.mp4 generados al recortar clips."),
+        titulo_seccion("Liberar espacio temporal", ft.Icons.HISTORY),
+        subtitulo("Elimina copias viejas de respaldo que quedan al recortar clips."),
         ft.Row([btn_limpiar_respaldos, estado_respaldos], spacing=14),
         max_width=880,
     )
@@ -792,6 +826,19 @@ def construir_vista_config(ctx: dict) -> dict:
     # ---------------------------------------------------------- Encuadre y overlay
     # Fusionar siempre DEFAULT_LAYOUT_PRESETS (main.py) con config.layout_presets
     # para que configs antiguos sin la clave carguen todos los presets con coords.
+    def _reparar_mojibake_preset(nombre: str) -> str:
+        s = str(nombre or "")
+        if "Ã" not in s and "Â" not in s:
+            return s
+        try:
+            return s.encode("latin-1").decode("utf-8")
+        except Exception:
+            return s
+
+    def _es_preset_mojibake(nombre: str) -> bool:
+        s = str(nombre or "")
+        return any(seq in s for seq in ("Ã¡", "Ã©", "Ã\xad", "Ã³", "Ãº", "Ã±", "Ã\x81", "Ã\x89", "Ã\x93"))
+
     def _fusionar_presets_layout(cfg):
         base = {}
         try:
@@ -800,16 +847,24 @@ def construir_vista_config(ctx: dict) -> dict:
             dp = None
         if not isinstance(dp, dict):
             dp = {
-                "SoloBoom (Cámara + KDA + Gameplay)": {"mostrar_camara": True, "mostrar_kda": True},
                 "Stream Estándar (Cámara + Gameplay)": {"mostrar_camara": True, "mostrar_kda": False},
                 "Solo Gameplay + KDA (Sin Cámara)": {"mostrar_camara": False, "mostrar_kda": True},
                 "Full Gameplay Vertical (Limpio)": {"mostrar_camara": False, "mostrar_kda": False},
             }
         for k, v in (dp or {}).items():
+            if "soloboom" in str(k).lower():
+                continue
             base[k] = copy.deepcopy(v) if isinstance(v, dict) else {}
         user = cfg.get("layout_presets") if isinstance(cfg, dict) else None
         if isinstance(user, dict):
             for k, v in user.items():
+                if "soloboom" in str(k).lower():
+                    continue
+                if _es_preset_mojibake(k):
+                    k_limpia = _reparar_mojibake_preset(k)
+                    if k_limpia in base:
+                        continue  # descartar duplicado corrupto UTF-8
+                    k = k_limpia
                 if isinstance(v, dict):
                     merged = copy.deepcopy(base.get(k, {}))
                     # merge superficial + profundo para coords
@@ -846,6 +901,37 @@ def construir_vista_config(ctx: dict) -> dict:
                 p["gameplay"] = {"x": 168, "y": 50, "w": 1728, "h": 972, "ancho": 1728, "alto": 972, "width": 1728, "height": 972}
         return base
 
+    def _filtrar_presets_para_perfil(presets_dict: dict, perfil: str, actual: str = "") -> list[str]:
+        p_norm = str(perfil or "lol").strip().lower()
+        actual_limpio = _reparar_mojibake_preset(actual)
+        visibles: list[str] = []
+        for nom in presets_dict.keys():
+            if _es_preset_mojibake(nom) or "soloboom" in str(nom).lower():
+                continue
+            low = nom.lower()
+            es_val = low.startswith("valorant")
+            es_tft = low.startswith("tft")
+            es_lol_v1 = (nom == "Clásico LoL v1")
+            if nom == actual_limpio:
+                visibles.append(nom)
+                continue
+            if p_norm == "valorant":
+                if es_tft or "lol" in low or "soloboom" in low or "kda" in low:
+                    continue
+            elif p_norm == "tft":
+                if es_val or "lol" in low or "soloboom" in low or "kda" in low:
+                    continue
+            elif p_norm == "generico":
+                if es_val or es_tft or "lol" in low or "soloboom" in low or "kda" in low:
+                    continue
+            else:  # lol
+                if es_val or es_tft or es_lol_v1:
+                    continue
+            visibles.append(nom)
+        if not visibles:
+            visibles = [n for n in presets_dict.keys() if not _es_preset_mojibake(n)]
+        return visibles
+
     try:
         _presets_fusionados = _fusionar_presets_layout(config)
         config["layout_presets"] = _presets_fusionados
@@ -857,15 +943,20 @@ def construir_vista_config(ctx: dict) -> dict:
         presets_cfg = _fusionar_presets_layout({})
         config["layout_presets"] = presets_cfg
 
-    _preset_inicial = config.get("layout_preset") or config.get("preset_encuadre") or "Stream Estándar (Cámara + Gameplay)"
-    if _preset_inicial not in presets_cfg and _preset_inicial != "Personalizado":
-        _preset_inicial = "Stream Estándar (Cámara + Gameplay)" if "Stream Estándar (Cámara + Gameplay)" in presets_cfg else (list(presets_cfg.keys())[0] if presets_cfg else "Personalizado")
-    _preset_inicial = config.get("layout_preset") or config.get("preset_encuadre") or "Stream Estándar (Cámara + Gameplay)"
-    if _preset_inicial not in presets_cfg and _preset_inicial != "Personalizado":
-        _preset_inicial = "Stream Estándar (Cámara + Gameplay)" if "Stream Estándar (Cámara + Gameplay)" in presets_cfg else (list(presets_cfg.keys())[0] if presets_cfg else "Personalizado")
+    _preset_inicial = _reparar_mojibake_preset(
+        config.get("layout_preset") or config.get("preset_encuadre") or "Stream Estándar (Cámara + Gameplay)"
+    )
+    if "soloboom" in _preset_inicial.lower() or (_preset_inicial not in presets_cfg and _preset_inicial != "Personalizado"):
+        _preset_inicial = (
+            "Clásico LoL v2 (Gameplay 69%)"
+            if "Clásico LoL v2 (Gameplay 69%)" in presets_cfg
+            else ("Stream Estándar (Cámara + Gameplay)" if "Stream Estándar (Cámara + Gameplay)" in presets_cfg else (list(presets_cfg.keys())[0] if presets_cfg else "Personalizado"))
+        )
+    config["layout_preset"] = _preset_inicial
 
+    _opts_presets_ini = _filtrar_presets_para_perfil(presets_cfg, config.get("perfil_juego", "lol"), _preset_inicial)
     preset_dropdown = ft.Dropdown(
-        label="Preset de pantalla",
+        label="Estilo de pantalla",
         value=_preset_inicial,
         filled=True,
         fill_color=SURFACE_ALT,
@@ -875,9 +966,17 @@ def construir_vista_config(ctx: dict) -> dict:
         },
         text_size=13,
         label_style=ft.TextStyle(size=12, color=MUTED),
-        options=[ft.DropdownOption(key=n, text=n) for n in list(presets_cfg.keys())] + [ft.DropdownOption(key="Personalizado", text="Personalizado")],
-        expand=True,
+        options=[ft.DropdownOption(key=n, text=n) for n in _opts_presets_ini] + [ft.DropdownOption(key="Personalizado", text="Personalizado")],
+        width=420,
     )
+
+    def _refrescar_opciones_presets_perfil(perfil_override: str | None = None) -> None:
+        perf = perfil_override or str(perfil_juego_dropdown.value or config.get("perfil_juego") or "lol")
+        actual = str(preset_dropdown.value or config.get("layout_preset") or "Personalizado")
+        opts_n = _filtrar_presets_para_perfil(presets_cfg, perf, actual)
+        preset_dropdown.options = [ft.DropdownOption(key=n, text=n) for n in opts_n] + [
+            ft.DropdownOption(key="Personalizado", text="Personalizado")
+        ]
 
     cam_switch = ft.Switch(label="Incluir cámara", value=bool(config.get("mostrar_camara", True)), active_color=GOLD)
     kda_switch = ft.Switch(label="Incluir barra KDA", value=bool(config.get("mostrar_kda", True)), active_color=GOLD)
@@ -1277,8 +1376,8 @@ def construir_vista_config(ctx: dict) -> dict:
             }
             config["layout_presets"] = presets_cfg
             config["layout_preset"] = nom
-            preset_dropdown.options = [ft.DropdownOption(key=n, text=n) for n in list(presets_cfg.keys())] + [ft.DropdownOption(key="Personalizado", text="Personalizado")]
             preset_dropdown.value = nom
+            _refrescar_opciones_presets_perfil()
             guardar_config_fn(config)
             try:
                 dlg.open = False
@@ -2331,29 +2430,79 @@ def construir_vista_config(ctx: dict) -> dict:
             except Exception:
                 pass
 
-    btn_vista_previa = boton("Vista Previa de Encuadre", icono=ft.Icons.PREVIEW, on_click=vista_previa_click)
+    btn_vista_previa = boton("Abrir editor visual de encuadre", icono=ft.Icons.CROP, primario=True, on_click=vista_previa_click)
 
     preview_error_text = ft.Text("", color=RED, size=12, visible=False)
 
+    coordenadas_manuales_tile = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Coordenadas manuales en píxeles (avanzado)", size=12, weight=ft.FontWeight.W_600, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=10, top=4),
+            controls=[
+                ft.Column(
+                    [
+                        ft.Text("Cámara (X, Y, Ancho, Alto)", size=12, color=MUTED),
+                        ft.Row([cam_x, cam_y, cam_w, cam_h], spacing=8, wrap=True),
+                        ft.Text("Barra KDA (X, Y, Ancho, Alto)", size=12, color=MUTED),
+                        ft.Row([kda_x, kda_y, kda_w, kda_h], spacing=8, wrap=True),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
+    watermark_tile = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        content=ft.ExpansionTile(
+            title=ft.Text("Marca de agua (logo y canal)", size=12, weight=ft.FontWeight.W_600, color=TEXT),
+            subtitle=ft.Text("Mostrá tu @canal de Twitch, Kick, YouTube o TikTok en el clip.", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=10, top=4),
+            controls=[
+                ft.Column(
+                    [
+                        watermark_switch,
+                        ft.Row([watermark_platform, watermark_name, watermark_estilo], spacing=10, wrap=True),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
     tarjeta_encuadre = tarjeta(
-        titulo_seccion("Encuadre y Overlay (1080p)", ft.Icons.VIDEO_SETTINGS),
+        titulo_seccion("Encuadre y marca de agua", ft.Icons.VIDEO_SETTINGS),
         preview_error_text,
-        subtitulo("Preset de pantalla, toggles de cámara/KDA y coordenadas editables."),
-        preset_dropdown,
-        ft.Row([cam_switch, kda_switch, watermark_switch], spacing=16),
-        ft.Row([watermark_platform, watermark_name, watermark_estilo], spacing=12, wrap=True),
+        subtitulo("Elegí un estilo para tu juego o abrí el editor visual para acomodar tu cámara y barra KDA."),
         ft.Row(
             [
                 ft.Column(
                     [
-                        ft.Text("Cámara (X, Y, Ancho, Alto)", size=12, color=MUTED),
-                        ft.Row([cam_x, cam_y, cam_w, cam_h], spacing=8),
-                        ft.Text("Barra KDA (X, Y, Ancho, Alto)", size=12, color=MUTED),
-                        ft.Row([kda_x, kda_y, kda_w, kda_h], spacing=8),
-                        ft.Row([btn_guardar_preset, btn_vista_previa], spacing=10),
+                        preset_dropdown,
+                        ft.Row([cam_switch, kda_switch], spacing=16, wrap=True),
+                        ft.Row([btn_vista_previa, btn_guardar_preset], spacing=10, wrap=True),
+                        watermark_tile,
+                        coordenadas_manuales_tile,
                     ],
                     expand=5,
-                    spacing=8,
+                    spacing=10,
                 ),
                 ft.Column(
                     [
@@ -2913,10 +3062,10 @@ def construir_vista_config(ctx: dict) -> dict:
 
     # ---------------------------------------- Selector / Descargador de modelo Whisper
     _MODELOS_WHISPER = [
-        ("ggml-base.bin", "base (~142 MB · PCs muy humildes / CPU)"),
-        ("ggml-small.bin", "small (~466 MB · Recomendado CPU / integrados)"),
-        ("ggml-medium.bin", "medium (~1.5 GB · Balance)"),
-        ("ggml-large-v3-turbo.bin", "large-v3-turbo (~1.6 GB · GPU dedicada)"),
+        ("ggml-base.bin", "Rápido · PC básica (~142 MB)"),
+        ("ggml-small.bin", "Equilibrado · Recomendado para la mayoría (~466 MB)"),
+        ("ggml-medium.bin", "Alta calidad (~1.5 GB)"),
+        ("ggml-large-v3-turbo.bin", "Máxima precisión · PC con placa de video (~1.6 GB)"),
     ]
 
     def _dir_whisper_modelos() -> Path:
@@ -2926,13 +3075,19 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception:
             return Path(base_dir_fn()) / "whisper_cpp"
 
-    _modelo_actual_nombre = os.environ.get("WHISPER_CPP_MODEL", "ggml-small.bin")
+    _modelo_actual_nombre = str(
+        config.get("whisper_modelo")
+        or os.environ.get("WHISPER_CPP_MODEL")
+        or "ggml-small.bin"
+    ).strip()
     _claves_wm = {k for k, _ in _MODELOS_WHISPER}
     if _modelo_actual_nombre not in _claves_wm:
         _modelo_actual_nombre = "ggml-small.bin"
+    elif config.get("whisper_modelo"):
+        os.environ["WHISPER_CPP_MODEL"] = _modelo_actual_nombre
 
     dd_whisper_modelo = ft.Dropdown(
-        label="Modelo de Whisper (whisper.cpp)",
+        label="Calidad de reconocimiento de voz",
         value=_modelo_actual_nombre,
         options=[ft.DropdownOption(key=k, text=t) for k, t in _MODELOS_WHISPER],
         filled=True,
@@ -3049,19 +3204,23 @@ def construir_vista_config(ctx: dict) -> dict:
             mostrar_toast(f"Primero descargá {nom}.", tipo="error", page=page)
             return
         os.environ["WHISPER_CPP_MODEL"] = nom
-        cfg_p = Path(base_dir_fn()) / "config.json"
+        config["whisper_modelo"] = nom
         try:
-            data = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {}
-            if not isinstance(data, dict):
-                data = {}
-            data["whisper_modelo"] = nom
-            tmp_c = cfg_p.with_suffix(".tmp")
-            tmp_c.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp_c, cfg_p)
+            guardar_config_fn(config)
         except Exception:
-            pass
-        mostrar_toast(f"Modelo activo: {nom} (aplicá al reiniciar si ya cargó).", page=page)
-        log_fn(f"[CONFIG] Modelo Whisper seleccionado: {nom}")
+            cfg_p = Path(base_dir_fn()) / "config.json"
+            try:
+                data = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {}
+                if not isinstance(data, dict):
+                    data = {}
+                data["whisper_modelo"] = nom
+                tmp_c = cfg_p.with_suffix(".tmp")
+                tmp_c.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp_c, cfg_p)
+            except Exception:
+                pass
+        mostrar_toast("Calidad de reconocimiento de voz guardada ✓", page=page)
+        log_fn(f"[CONFIG] Modelo Whisper seleccionado y guardado: {nom}")
 
     dd_whisper_modelo.on_select = _refrescar_estado_whisper
     btn_descargar_wm = boton("Descargar", icono=ft.Icons.DOWNLOAD, on_click=_descargar_whisper_click)
@@ -3069,8 +3228,8 @@ def construir_vista_config(ctx: dict) -> dict:
     _refrescar_estado_whisper()
 
     tarjeta_whisper_modelo = tarjeta(
-        titulo_seccion("Modelo de Whisper", ft.Icons.MIC),
-        subtitulo("Elegí y descargá el modelo acorde a tu PC (small recomendado para CPU/integrados, large-v3-turbo para GPU dedicada)."),
+        titulo_seccion("Reconocimiento de voz (subtítulos y audio)", ft.Icons.MIC),
+        subtitulo("Elegí la calidad para transcribir tu voz. «Equilibrado» funciona bien en casi cualquier PC."),
         ft.Row([dd_whisper_modelo, btn_descargar_wm, btn_usar_wm], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
         bar_whisper_dl,
         lbl_whisper_estado,
@@ -3448,9 +3607,10 @@ def construir_vista_config(ctx: dict) -> dict:
 
     def _sincronizar_layout_desde_config() -> None:
         try:
-            preset_val = config.get("layout_preset") or config.get("preset_encuadre")
+            preset_val = _reparar_mojibake_preset(config.get("layout_preset") or config.get("preset_encuadre") or "")
             if preset_val:
                 preset_dropdown.value = str(preset_val)
+            _refrescar_opciones_presets_perfil(str(config.get("perfil_juego") or "lol"))
             if "mostrar_camara" in config:
                 cam_switch.value = bool(config.get("mostrar_camara"))
             if "mostrar_kda" in config:

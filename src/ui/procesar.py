@@ -51,12 +51,12 @@ INDICE_ETAPA_STEPPER = {
     "completado": 5,
 }
 MOTIVO_INICIO_ETAPA = {
-    "whisper": "Audio / Whisper...",
-    "eventos": "Eventos LoL...",
-    "vision": "Visión IA...",
-    "cortes": "Cortes IA...",
-    "render": "Render FFmpeg...",
-    "completado": "Completado",
+    "whisper": "Escuchando audio...",
+    "eventos": "Detectando jugadas...",
+    "vision": "Revisando video...",
+    "cortes": "Eligiendo mejores clips...",
+    "render": "Creando videos...",
+    "completado": "¡Listo!",
 }
 
 
@@ -1578,8 +1578,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
         refrescar_requisitos(True)
 
     vod_dropdown = ft.Dropdown(
-        label="VODs detectados",
-        hint_text="Sueltos o en sesiones VOD_*",
+        label="Videos grabados detectados",
+        hint_text="Elegí una grabación guardada en tu carpeta VODs",
         options=[
             ft.DropdownOption(key=str(p), text=etiqueta)
             for p, etiqueta in escanear_vods()
@@ -1817,6 +1817,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
 
             btn_detener.disabled = not corriendo
             btn_descartar.disabled = not corriendo
+            try:
+                menu_mas_proceso.disabled = not corriendo
+            except Exception:
+                pass
         except Exception:
             pass
 
@@ -2027,10 +2031,30 @@ def construir_vista_procesar(ctx: dict) -> dict:
         on_click=_on_descartar_click,
         disabled=True,
     )
+    menu_mas_proceso = ft.PopupMenuButton(
+        icon=ft.Icons.MORE_VERT,
+        icon_color=MUTED,
+        tooltip="Más opciones de control",
+        disabled=True,
+        items=[
+            ft.PopupMenuItem(
+                content="Pausa inmediata (congelar ahora)",
+                icon=ft.Icons.PAUSE_CIRCLE,
+                disabled=(_psutil is None),
+                on_click=_alternar_pausa_inmediata,
+            ),
+            ft.PopupMenuItem(
+                content="Detener y descartar clips de esta corrida",
+                icon=ft.Icons.DELETE_SWEEP,
+                on_click=_on_descartar_click,
+            ),
+        ],
+    )
     barra_acciones_proceso = ft.Row(
-        [btn_pausar, btn_pausa_inmediata, btn_detener, btn_descartar],
+        [btn_pausar, btn_detener, menu_mas_proceso],
         spacing=8,
         wrap=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
     def lanzar_proceso() -> None:
@@ -2326,12 +2350,12 @@ def construir_vista_procesar(ctx: dict) -> dict:
         page.update()
 
     PASOS_PROCESO = [
-        ("Audio / Whisper", ft.Icons.GRAPHIC_EQ),
-        ("Eventos LoL", ft.Icons.SPORTS_ESPORTS),
-        ("Visión IA", ft.Icons.VISIBILITY),
-        ("Cortes IA", ft.Icons.CONTENT_CUT),
-        ("Render FFmpeg", ft.Icons.MOVIE_CREATION),
-        ("Completado", ft.Icons.TASK_ALT),
+        ("Escuchando audio", ft.Icons.GRAPHIC_EQ),
+        ("Detectando jugadas", ft.Icons.SPORTS_ESPORTS),
+        ("Revisando video", ft.Icons.VISIBILITY),
+        ("Eligiendo clips", ft.Icons.CONTENT_CUT),
+        ("Creando videos", ft.Icons.MOVIE_CREATION),
+        ("¡Listo!", ft.Icons.TASK_ALT),
     ]
     step_icons: list[ft.Container] = []
     step_labels: list[ft.Text] = []
@@ -2523,8 +2547,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
         border_radius=12,
         padding=ft.Padding.symmetric(horizontal=8, vertical=2),
         content=ft.ExpansionTile(
-            title=titulo_seccion("Gancho para este lote (opcional)", ft.Icons.AUTO_AWESOME),
-            subtitle=ft.Text("Vacío = automático variado por clip", size=11, color=MUTED),
+            title=titulo_seccion("Texto inicial para este video (opcional)", ft.Icons.AUTO_AWESOME),
+            subtitle=ft.Text("Vacío = la IA elige un gancho distinto para cada clip", size=11, color=MUTED),
             expanded=False,
             dense=True,
             icon_color=GOLD,
@@ -2775,6 +2799,65 @@ def construir_vista_procesar(ctx: dict) -> dict:
 
     refrescar_guia_rapida(False)
 
+    consola_abierta = {"v": False}
+    ico_toggle_consola = ft.Icon(ft.Icons.EXPAND_MORE, size=18, color=MUTED)
+    lbl_toggle_consola = ft.Text("Ver detalles técnicos (logs)", size=12, weight=ft.FontWeight.W_600, color=MUTED)
+    cuerpo_consola_colapsable = ft.Container(
+        visible=False,
+        expand=True,
+        padding=ft.Padding.only(top=8),
+        content=ft.Column(
+            [cabecera_consola, consola],
+            expand=True,
+            spacing=8,
+        ),
+    )
+
+    def _alternar_consola_tecnica(_e=None) -> None:
+        consola_abierta["v"] = not consola_abierta["v"]
+        abierta = consola_abierta["v"]
+        cuerpo_consola_colapsable.visible = abierta
+        panel_consola_colapsable.expand = abierta
+        ico_toggle_consola.name = ft.Icons.EXPAND_LESS if abierta else ft.Icons.EXPAND_MORE
+        lbl_toggle_consola.value = "Ocultar detalles técnicos (logs)" if abierta else "Ver detalles técnicos (logs)"
+        lbl_toggle_consola.color = TEXT if abierta else MUTED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    panel_consola_colapsable = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        expand=False,
+        content=ft.Column(
+            [
+                ft.Container(
+                    ink=True,
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=4, vertical=2),
+                    on_click=_alternar_consola_tecnica,
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.TERMINAL, size=15, color=MUTED),
+                            lbl_toggle_consola,
+                            ft.Container(expand=True),
+                            ico_toggle_consola,
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ),
+                cuerpo_consola_colapsable,
+            ],
+            spacing=0,
+            expand=True,
+            tight=True,
+        ),
+    )
+
     vista_procesar = ft.Row(
         [
             ft.Column(
@@ -2785,20 +2868,16 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     tarjeta_logger,
                     tarjeta_vigilancia,
                 ],
-                expand=7,
+                expand=10,
                 spacing=12,
                 scroll=ft.ScrollMode.AUTO,
             ),
             ft.Column(
                 [
                     tarjeta_progreso,
-                    ft.Column(
-                        [cabecera_consola, consola],
-                        expand=True,
-                        spacing=8,
-                    ),
+                    panel_consola_colapsable,
                 ],
-                expand=13,
+                expand=10,
                 spacing=12,
             ),
         ],

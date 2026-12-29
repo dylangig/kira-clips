@@ -89,10 +89,15 @@ except Exception:
 
 if not isinstance(_DEFAULT_LAYOUT_PRESETS_CP, dict) or not _DEFAULT_LAYOUT_PRESETS_CP:
     _DEFAULT_LAYOUT_PRESETS_CP = {
-        "SoloBoom (Cámara + KDA + Gameplay)": {"mostrar_camara": True, "mostrar_kda": True},
         "Stream Estándar (Cámara + Gameplay)": {"mostrar_camara": True, "mostrar_kda": False},
         "Solo Gameplay + KDA (Sin Cámara)": {"mostrar_camara": False, "mostrar_kda": True},
         "Full Gameplay Vertical (Limpio)": {"mostrar_camara": False, "mostrar_kda": False},
+    }
+else:
+    _DEFAULT_LAYOUT_PRESETS_CP = {
+        k: copy.deepcopy(v)
+        for k, v in _DEFAULT_LAYOUT_PRESETS_CP.items()
+        if "soloboom" not in str(k).lower()
     }
 
 # Normalizar: asegurar coords base en cada preset.

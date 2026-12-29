@@ -706,6 +706,9 @@ def entorno_desde_config(config: dict) -> dict:
     env["VISION"] = "1" if config.get("vision", True) else "0"
     env["MAX_CLIPS_POR_VOD"] = str(int(config.get("max_clips_por_vod", 20)))
     env["USAR_CLIENTE_LOL"] = "1"
+    wm_cfg = str(config.get("whisper_modelo") or "").strip()
+    if wm_cfg:
+        env["WHISPER_CPP_MODEL"] = wm_cfg
     # Salida sin búfer para que la Consola en vivo reciba cada línea al instante.
     env["PYTHONUNBUFFERED"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -1544,7 +1547,6 @@ def generar_preview_encuadre_base64(
         dp = None
     if not isinstance(dp, dict):
         dp = {
-            "SoloBoom (Cámara + KDA + Gameplay)": {"mostrar_camara": True, "mostrar_kda": True},
             "Stream Estándar (Cámara + Gameplay)": {"mostrar_camara": True, "mostrar_kda": False},
             "Solo Gameplay + KDA (Sin Cámara)": {"mostrar_camara": False, "mostrar_kda": True},
             "Full Gameplay Vertical (Limpio)": {"mostrar_camara": False, "mostrar_kda": False},
@@ -3466,8 +3468,32 @@ def main(page: ft.Page) -> None:
         tight=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
+    _SIDEBAR_ETIQUETAS = [
+        "1. Procesar",
+        "2. Galería",
+        "3. Publicador",
+        "Videos Largos",
+        "Tu estilo",
+        "Estadísticas",
+        "Configuración",
+    ]
+    sidebar_lbl_flujo = ft.Container(
+        padding=ft.Padding.only(left=10, top=2, bottom=2),
+        content=ft.Text("FLUJO PRINCIPAL", size=10, weight=ft.FontWeight.BOLD, color=MUTED),
+    )
+    sidebar_lbl_extras = ft.Container(
+        padding=ft.Padding.only(left=10, top=6, bottom=2),
+        content=ft.Text("EXTRAS Y AJUSTES", size=10, weight=ft.FontWeight.BOLD, color=MUTED),
+    )
     sidebar_nav_col = ft.Column(
-        botones_nav,
+        [
+            sidebar_lbl_flujo,
+            *botones_nav[:3],
+            ft.Container(height=4),
+            ft.Divider(height=1, color=BORDER),
+            sidebar_lbl_extras,
+            *botones_nav[3:],
+        ],
         spacing=4,
         tight=True,
     )
@@ -3520,11 +3546,13 @@ def main(page: ft.Page) -> None:
         compacto = w < 1040
         sidebar.width = 66 if compacto else 206
         sidebar_brand_txt.visible = not compacto
+        sidebar_lbl_flujo.visible = not compacto
+        sidebar_lbl_extras.visible = not compacto
         for idx_b, b in enumerate(botones_nav):
-            txt_nav = NAV_ITEMS[idx_b][0]
+            txt_nav = _SIDEBAR_ETIQUETAS[idx_b] if idx_b < len(_SIDEBAR_ETIQUETAS) else NAV_ITEMS[idx_b][0]
             b.content = "" if compacto else txt_nav
             b.width = 44 if compacto else 184
-            b.tooltip = txt_nav
+            b.tooltip = NAV_ITEMS[idx_b][0]
             b.style = ft.ButtonStyle(
                 shape=ft.RoundedRectangleBorder(radius=9),
                 elevation=0,
