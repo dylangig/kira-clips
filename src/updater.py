@@ -16,11 +16,20 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.6"
+APP_VERSION = "4.8.0"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.8.0": (
+        "Copy gamer natural, ahorro de cuota IA, interfaz más fluida y paquete completo",
+        [
+            "Los títulos, ganchos y CTAs ahora usan 5 arquetipos gamer naturales en español con contador en vivo n/34 en Galería y mejor soporte multi-juego.",
+            "Ahorro real de cuota de IA y detección local mejorada: pre-filtro RMS activado también para LoL sin logger, tope inteligente antes de Visión V3 y menos errores ante 429 o claves actualizadas.",
+            "Interfaz mucho más fluida y estable: debounces en sliders y coordenadas, pool limitado de miniaturas, bloqueo seguro contra ediciones FFmpeg simultáneas y cierre limpio sin procesos colgados.",
+            "Paquete de instalación completo con FFmpeg y ffprobe incluidos para arrancar de cero, más mejoras de seguridad en empaquetado, escritura atómica de datos y CI automatizado.",
+        ],
+    ),
     "4.7.6": (
         "Timer en vivo de reinicio de cupo en Publicador y mejoras en Estadísticas",
         [
@@ -169,6 +178,29 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.8.0": {
+        "fecha": "30 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Copy gamer natural con 5 arquetipos y contador n/34.",
+                "Títulos, ganchos y micro-CTAs más naturales en español con contador en vivo en Galería y mejor adaptación para otros juegos.",
+            ),
+            (
+                "Paquete de instalación completo con FFmpeg incluido.",
+                "Las nuevas instalaciones ya incluyen ffmpeg.exe, ffprobe.exe y carpetas de trabajo listas para empezar sin pasos extra.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Ahorro de cuota IA y detección local event-first.",
+                "Pre-filtro RMS activo para LoL sin logger, tope de candidatos antes de Visión V3, reintentos 429 mejorados y desbloqueo automático al cambiar una API key.",
+            ),
+            (
+                "Interfaz más fluida y cierre limpio.",
+                "Debounces en controles de encuadre y recorte, pool acotado para miniaturas, bloqueo de ediciones FFmpeg concurrentes, fixes Win32 y guardado atómico de configuración y registro de publicaciones.",
+            ),
+        ],
+    },
     "4.7.6": {
         "fecha": "29 de diciembre de 2026",
         "nuevas": [
