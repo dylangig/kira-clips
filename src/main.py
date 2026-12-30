@@ -1770,9 +1770,9 @@ def procesar_vod(entry: dict) -> list:
                 _recalculado_logger = True
                 print(f'✅ Cortes desde Eventos_LoL ({len(cortes)}).')
             else:
-                if srt_path is None and not _usar_logger_perfil:
-                    # Perfil Valorant / Otro juego: escanear energía de audio primero (~segundos) y
-                    # transcribir SOLO las ventanas candidatas en batch (1 sola carga de Whisper).
+                if srt_path is None:
+                    # Event-first: escanear energía de audio primero (~segundos) y transcribir
+                    # SOLO las ventanas candidatas en batch (incluye LoL sin Eventos_LoL).
                     try:
                         import detector_fps_audio as _dfa
                         t_aud0 = time.perf_counter()
@@ -1881,7 +1881,8 @@ def procesar_vod(entry: dict) -> list:
                        'ultimo_evento_key'):
             if _clave in corte and corte.get(_clave) is not None:
                 corte_final[_clave] = corte.get(_clave)
-        if VISION_ACTIVADA and not usar_corte_completo and not corte_final.get('refinado_vision'):
+        if VISION_ACTIVADA and not usar_corte_completo and not corte_final.get('refinado_vision') and not corte_final.get('vision_intentada'):
+            corte_final['vision_intentada'] = True
             t_vis_c0 = time.perf_counter()
             try:
                 ia_clientes.analizar_jugada_vision_unificada(

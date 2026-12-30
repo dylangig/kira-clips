@@ -1015,9 +1015,27 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
         cfg_actual = _cargar_config_seguro()
     except Exception:
         cfg_actual = {}
+    try:
+        max_clips_vod = int(config_get(cfg_actual, "max_clips_por_vod", MAX_CLIPS_POR_VOD) or 0)
+    except (TypeError, ValueError):
+        max_clips_vod = int(MAX_CLIPS_POR_VOD or 0)
+
     if VISION_ACTIVADA:
         limite_vis = int(globals().get("VISION_MAX_POR_VOD", 80) or 80)
-        cortes_vis = cortes[:limite_vis]
+        tope_pre_vis = min(limite_vis, max(max_clips_vod * 2, 16)) if max_clips_vod > 0 else min(limite_vis, 32)
+        if len(cortes) > tope_pre_vis:
+            cortes, _ = _dedupe_solapes_cortes(cortes)
+        if len(cortes) > tope_pre_vis:
+            cortes = sorted(
+                cortes,
+                key=lambda c: (
+                    -float(c.get("score") or 0.0),
+                    tuple(-x for x in _clave_impacto_corte(c)),
+                    float(c.get("inicio") or 0.0),
+                ),
+            )[:tope_pre_vis]
+            cortes.sort(key=lambda c: float(c.get("inicio") or 0.0))
+        cortes_vis = cortes[:tope_pre_vis]
         for idx_c, c in enumerate(cortes_vis):
             esperar_si_pausado(f"Visión jugada {idx_c + 1}/{len(cortes_vis)}")
             dialogo_c = ""
@@ -1030,11 +1048,13 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
                     if b["inicio"] < v_f and b["fin"] > v_i
                 ).strip()
             try:
-                cortes[idx_c] = analizar_jugada_vision_unificada(
+                res_vis = analizar_jugada_vision_unificada(
                     video_path, c, duracion_total, config=cfg_actual, dialogo=dialogo_c
                 )
+                cortes[idx_c] = res_vis if isinstance(res_vis, dict) else c
             except Exception as e:
                 print(f"⚠️ Vision V3 no pudo analizar jugada #{idx_c + 1}: {e}")
+            cortes[idx_c]["vision_intentada"] = True
 
     # Enriquecer con IA de texto solo las jugadas que Vision no pudo procesar (ej. sin key Gemini).
     pendientes_ia = [c for c in cortes if not c.get("refinado_vision")]
@@ -1050,10 +1070,6 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
 
     t_cor0 = time.perf_counter()
     print("@@PROGRESS etapa=cortes estado=inicio", flush=True)
-    try:
-        max_clips_vod = int(config_get(cfg_actual, "max_clips_por_vod", MAX_CLIPS_POR_VOD) or 0)
-    except (TypeError, ValueError):
-        max_clips_vod = int(MAX_CLIPS_POR_VOD or 0)
     cortes = _recortar_cortes_max_por_vod(cortes, max_clips_vod)
     ULTIMOS_TIEMPOS_CLIENTE["Cortes"] += time.perf_counter() - t_cor0
     print("@@PROGRESS etapa=cortes estado=fin", flush=True)

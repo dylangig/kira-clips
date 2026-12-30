@@ -685,7 +685,7 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
             texto_ia = _llamar_gemini(key_explicita, prompt_cta, timeout=12.0) or ""
         except Exception:
             texto_ia = ""
-    elif ia_clientes is not None:
+    if not texto_ia and ia_clientes is not None:
         try:
             t_res, _fuente = ia_clientes._llm_chat(
                 prompt_cta,
@@ -2188,7 +2188,9 @@ def _llamar_gemini(api_key: str, prompt: str, timeout: float = 12.0) -> str:
     ]
     last_err = ""
     for url in urls:
-        for usar_thinking in (True, False):
+        soporta_thinking = ("2.5-flash" in url.lower()) and ("pro" not in url.lower())
+        intentos_thinking = (True, False) if soporta_thinking else (False,)
+        for usar_thinking in intentos_thinking:
             cfg_actual = dict(gen_cfg) if usar_thinking else {k: v for k, v in gen_cfg.items() if k != "thinking_config"}
             body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg_actual}
             try:
@@ -2482,7 +2484,7 @@ def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_
         except Exception:
             opciones = []
 
-    if not opciones and ia_clientes is not None and not key_explicita:
+    if not opciones and ia_clientes is not None:
         try:
             texto, _fuente = ia_clientes._llm_chat(
                 prompt,

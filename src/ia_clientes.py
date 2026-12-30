@@ -1,9 +1,12 @@
 import os
 import sys
 import re
+import io
 import json
 import time
 import base64
+import hashlib
+import tempfile
 import threading
 import subprocess
 import urllib.request
@@ -36,6 +39,7 @@ _USO: dict | None = None
 _VENTANAS: dict[str, deque] = {}
 _AVISOS: set[str] = set()
 _IMGS_APRENDIDO: dict[tuple, int] = {}
+_IA_STATE_LOCK = threading.RLock()
 IMG_TOKENS_EST = int(os.environ.get("IMG_TOKENS_EST", "1600"))
 
 
@@ -392,20 +396,30 @@ class EnfriamientoModelos429:
 _ENFRIAMIENTO_429 = EnfriamientoModelos429()
 
 
+def _clave_bloqueo_prov(nombre: str, api_key: str = "") -> tuple:
+    k = str(api_key or "").strip()
+    if not k:
+        return (nombre,)
+    h = hashlib.sha256(k.encode("utf-8")).hexdigest()[:12]
+    return (nombre, h)
+
+
 def _llm_bloqueado(clave: tuple) -> bool:
     if _ENFRIAMIENTO_429.en_enfriamiento(clave):
         return True
-    hasta = _LLM_BLOQUEOS.get(clave)
-    if hasta is None:
-        return False
-    if time.time() >= hasta:
-        _LLM_BLOQUEOS.pop(clave, None)
-        return False
-    return True
+    with _IA_STATE_LOCK:
+        hasta = _LLM_BLOQUEOS.get(clave)
+        if hasta is None:
+            return False
+        if time.time() >= hasta:
+            _LLM_BLOQUEOS.pop(clave, None)
+            return False
+        return True
 
 
 def _llm_bloquear(clave: tuple, segundos: float = float("inf")) -> None:
-    _LLM_BLOQUEOS[clave] = time.time() + segundos
+    with _IA_STATE_LOCK:
+        _LLM_BLOQUEOS[clave] = time.time() + segundos
 
 
 def _limites(prov: dict, modelo: str) -> dict:
@@ -434,43 +448,65 @@ def _uso_estado() -> dict:
     """Contadores del día (se guardan en uso_ia.json y se reinician cada día)."""
     global _USO
     hoy = datetime.now().strftime("%Y-%m-%d")
-    if _USO is None:
-        try:
-            cargado = json.loads(_USO_PATH.read_text(encoding="utf-8"))
-            _USO = cargado if isinstance(cargado, dict) else {}
-        except (OSError, ValueError):
-            _USO = {}
-    if _USO.get("fecha") != hoy or not isinstance(_USO.get("uso"), dict):
-        _USO = {"fecha": hoy, "uso": {}}
-    return _USO
+    with _IA_STATE_LOCK:
+        if _USO is None:
+            try:
+                cargado = json.loads(_USO_PATH.read_text(encoding="utf-8"))
+                _USO = cargado if isinstance(cargado, dict) else {}
+            except (OSError, ValueError):
+                _USO = {}
+        if _USO.get("fecha") != hoy or not isinstance(_USO.get("uso"), dict):
+            _USO = {"fecha": hoy, "uso": {}}
+        return _USO
 
 
 def _uso_guardar() -> None:
-    try:
-        _USO_PATH.write_text(json.dumps(_USO, ensure_ascii=False, indent=1), encoding="utf-8")
-    except OSError:
-        pass
+    with _IA_STATE_LOCK:
+        tmp_path: Path | None = None
+        try:
+            _USO_PATH.parent.mkdir(parents=True, exist_ok=True)
+            contenido = json.dumps(_USO, ensure_ascii=False, indent=1)
+            fd, tmp_name = tempfile.mkstemp(prefix=_USO_PATH.name + ".", suffix=".tmp", dir=str(_USO_PATH.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(contenido)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, _USO_PATH)
+            tmp_path = None
+        except OSError:
+            pass
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def _registrar_uso(prov: dict, modelo: str, tokens: int) -> None:
-    estado = _uso_estado()
-    u = estado["uso"].setdefault(_clave_uso(prov, modelo), {"req": 0, "tok": 0})
-    u["req"] += 1
-    u["tok"] += int(tokens or 0)
-    _uso_guardar()
+    with _IA_STATE_LOCK:
+        estado = _uso_estado()
+        u = estado["uso"].setdefault(_clave_uso(prov, modelo), {"req": 0, "tok": 0})
+        u["req"] += 1
+        u["tok"] += int(tokens or 0)
+        _uso_guardar()
 
 
 def _avisar_una_vez(clave: str, mensaje: str) -> None:
-    if clave not in _AVISOS:
+    with _IA_STATE_LOCK:
+        if clave in _AVISOS:
+            return
         _AVISOS.add(clave)
-        print(mensaje)
+    print(mensaje)
 
 
 def _reservar_cupo(prov: dict, modelo: str, tok_est: int) -> bool:
     """Respeta los límites del plan gratuito: cupo diario (se salta el modelo) y por minuto (espera lo necesario)."""
     lim = _limites(prov, modelo)
     clave = _clave_uso(prov, modelo)
-    uso = _uso_estado()["uso"].get(clave, {"req": 0, "tok": 0})
+    with _IA_STATE_LOCK:
+        uso = dict(_uso_estado()["uso"].get(clave, {"req": 0, "tok": 0}))
 
     if lim.get("rpd") and uso["req"] >= lim["rpd"]:
         _avisar_una_vez(f"rpd:{clave}", f"⛔ {clave}: cupo diario de pedidos agotado ({uso['req']}/{lim['rpd']}). Se salta hoy.")
@@ -484,21 +520,23 @@ def _reservar_cupo(prov: dict, modelo: str, tok_est: int) -> bool:
         _avisar_una_vez(f"grande:{clave}", f"⚠️ {clave}: el pedido (~{tok_est} tokens) supera el límite por minuto ({tpm}). Se salta.")
         return False
 
-    ventana = _VENTANAS.setdefault(clave, deque())
     while True:
-        ahora = time.time()
-        while ventana and ahora - ventana[0][0] >= 60:
-            ventana.popleft()
-        usados = sum(t for _, t in ventana)
-        if (not tpm or usados + tok_est <= tpm) and (not rpm or len(ventana) < rpm):
-            break
-        if not ventana:
-            break
-        espera = 60 - (ahora - ventana[0][0]) + 0.5
+        espera = 0.0
+        with _IA_STATE_LOCK:
+            ventana = _VENTANAS.setdefault(clave, deque())
+            ahora = time.time()
+            while ventana and ahora - ventana[0][0] >= 60:
+                ventana.popleft()
+            usados = sum(t for _, t in ventana)
+            if (not tpm or usados + tok_est <= tpm) and (not rpm or len(ventana) < rpm):
+                ventana.append((ahora, tok_est))
+                return True
+            if not ventana:
+                ventana.append((ahora, tok_est))
+                return True
+            espera = 60 - (ahora - ventana[0][0]) + 0.5
         print(f"⏳ {clave}: esperando {espera:.0f}s para no pasar el límite por minuto...", end="\r")
         time.sleep(max(espera, 0.5))
-    ventana.append((time.time(), tok_est))
-    return True
 
 
 # ------------------------------------------------------------------ llamadas HTTP
@@ -610,7 +648,13 @@ def _llm_gemini_nativo(prov: dict, modelo: str, contenido, temperature: float,
                 cfg_sin = {k: v for k, v in gen_cfg.items() if k != "thinking_config"}
                 datos = _enviar(cfg_sin)
             else:
-                raise urllib.error.HTTPError(e.url, e.code, f"{e.msg} {det[:200]}", e.headers, None)
+                raise urllib.error.HTTPError(
+                    e.url,
+                    e.code,
+                    f"{e.msg} {det[:200]}",
+                    e.headers,
+                    io.BytesIO(det.encode("utf-8", errors="replace")),
+                )
         else:
             raise
 
@@ -739,7 +783,8 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
         hubo_intento_no_429 = False
         for prov in proveedores:
             nombre = prov["name"]
-            if _llm_bloqueado((nombre,)):
+            clave_prov = _clave_bloqueo_prov(nombre, prov.get("key", ""))
+            if _llm_bloqueado(clave_prov) or _llm_bloqueado((nombre,)):
                 continue
 
             if nombre == "cohere":
@@ -751,7 +796,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                 if texto:
                     print(f"🤖 {etiqueta} → {fuente} ({time.time() - t0:.1f}s)")
                     return texto, fuente
-                _llm_bloquear((nombre,), 900)
+                _llm_bloquear(clave_prov, 900)
                 hubo_intento_no_429 = True
                 continue
 
@@ -761,7 +806,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                 modelos_prov = preferidos + [m for m in modelos_prov if m not in preferidos]
 
             for modelo in modelos_prov:
-                if _llm_bloqueado((nombre,)):
+                if _llm_bloqueado(clave_prov) or _llm_bloqueado((nombre,)):
                     break
                 fuente = f"{nombre}/{modelo}"
                 if fuente in excluir:
@@ -774,9 +819,9 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                 lim = _limites(prov, modelo)
                 if n_imgs and lim.get("max_imgs") and n_imgs > lim["max_imgs"]:
                     continue
-                mt = min(max_tokens, lim["max_out"]) if lim.get("max_out") else max_tokens
-                if modo_rapido:
-                    mt = max(mt, 2048)
+                mt = max(max_tokens, 2048) if modo_rapido else max_tokens
+                if lim.get("max_out"):
+                    mt = min(mt, lim["max_out"])
                 entrada_est = int(largo / 3.0) + n_imgs * IMG_TOKENS_EST
                 if lim.get("max_in") and entrada_est > lim["max_in"]:
                     continue  # el pedido no entra en el tope de entrada de este plan
@@ -805,7 +850,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                         if e.code in (401, 402, 403):
                             motivo_err = "sin plan o saldo activo" if e.code == 402 else "key inválida o sin permiso"
                             print(f"⚠️ {nombre}: {motivo_err} (HTTP {e.code}). Se desactiva en esta ejecución. {resumen}")
-                            _llm_bloquear((nombre,))
+                            _llm_bloquear(clave_prov)
                             hubo_intento_no_429 = True
                             break
                         if e.code == 413:
@@ -875,6 +920,10 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                         hubo_intento_no_429 = True
                         break
                     except OSError as e:  # timeouts y errores de red
+                        if intento == 1:
+                            print(f"⚠️ {fuente}: {type(e).__name__}: {e}. Reintentando una vez...")
+                            time.sleep(1)
+                            continue
                         print(f"⚠️ {fuente}: {type(e).__name__}: {e}")
                         _llm_bloquear((nombre, modelo), 120)
                         hubo_intento_no_429 = True
@@ -895,7 +944,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
                     hubo_intento_no_429 = True
                     break
 
-        if ronda == 1 and claves_enfriadas and not hubo_intento_no_429:
+        if ronda == 1 and claves_enfriadas:
             cl_prox, rest_s, es_diario = _ENFRIAMIENTO_429.proximo_a_liberarse(claves_enfriadas)
             if cl_prox is not None and rest_s > 0:
                 nombre_prox = "/".join(str(x) for x in cl_prox)
@@ -1415,189 +1464,197 @@ def analizar_jugada_vision_unificada(
             return corte
 
     if respuesta is None:
-        estilo_canal_txt = ""
-        if banco_estilo is not None:
-            try:
-                _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=4, n_ctas=4)
-                partes_ej = []
-                if _ej.get("ganchos"):
-                    partes_ej.append("Ganchos canal: " + ", ".join(repr(x) for x in _ej["ganchos"]))
-                if _ej.get("ctas"):
-                    partes_ej.append("CTAs canal: " + ", ".join(repr(x) for x in _ej["ctas"]))
-                if partes_ej:
-                    estilo_canal_txt = "\nReferencia tono del canal (no copiar literal): " + " | ".join(partes_ej)
-            except Exception:
-                pass
+        try:
+            estilo_canal_txt = ""
+            if banco_estilo is not None:
+                try:
+                    _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=4, n_ctas=4)
+                    partes_ej = []
+                    if _ej.get("ganchos"):
+                        partes_ej.append("Ganchos canal: " + ", ".join(repr(x) for x in _ej["ganchos"]))
+                    if _ej.get("ctas"):
+                        partes_ej.append("CTAs canal: " + ", ".join(repr(x) for x in _ej["ctas"]))
+                    if partes_ej:
+                        estilo_canal_txt = "\nReferencia tono del canal (no copiar literal): " + " | ".join(partes_ej)
+                except Exception:
+                    pass
 
-        ctx_entidad = f"Personaje/Campeón={champ} | " if champ and champ.lower() != "campeón" else ""
-        if _prompts_copy is not None:
-            prompt = _prompts_copy.construir_prompt_vision_v3(
-                n_cuadros=len(tiempos),
-                dur_win_s=round(tiempos[-1] - win_ini, 0),
-                ctx_entidad=ctx_entidad,
-                tipo_ev=tipo_ev,
-                victimas=victimas,
-                rel_ini_ev=rel_ini_ev,
-                rel_fin_ev=rel_fin_ev,
-                dialogo_txt=dialogo_txt,
-                estilo_canal_txt=estilo_canal_txt,
-            )
-        else:
-            prompt = (
-                "Sos editor de clips verticales gamer (TikTok/Shorts) en español coloquial.\n"
-                f"Grilla: {len(tiempos)} cuadros #0..#{len(tiempos) - 1} cada 2s.\n"
-                f"Ctx: {ctx_entidad}Evento={tipo_ev}\n"
-                'JSON: {"frame_inicio": 0, "frame_fin": '
-                + str(len(tiempos) - 1)
-                + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
-            )
+            ctx_entidad = f"Personaje/Campeón={champ} | " if champ and champ.lower() != "campeón" else ""
+            if _prompts_copy is not None:
+                prompt = _prompts_copy.construir_prompt_vision_v3(
+                    n_cuadros=len(tiempos),
+                    dur_win_s=round(tiempos[-1] - win_ini, 0),
+                    ctx_entidad=ctx_entidad,
+                    tipo_ev=tipo_ev,
+                    victimas=victimas,
+                    rel_ini_ev=rel_ini_ev,
+                    rel_fin_ev=rel_fin_ev,
+                    dialogo_txt=dialogo_txt,
+                    estilo_canal_txt=estilo_canal_txt,
+                )
+            else:
+                prompt = (
+                    "Sos editor de clips verticales gamer (TikTok/Shorts) en español coloquial.\n"
+                    f"Grilla: {len(tiempos)} cuadros #0..#{len(tiempos) - 1} cada 2s.\n"
+                    f"Ctx: {ctx_entidad}Evento={tipo_ev}\n"
+                    'JSON: {"frame_inicio": 0, "frame_fin": '
+                    + str(len(tiempos) - 1)
+                    + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
+                )
 
-        catalogo = _construir_catalogo_ia()
-        contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
+            catalogo = _construir_catalogo_ia()
+            contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
+            tok_est_v3 = int(len(prompt) / 3.0) + IMG_TOKENS_EST + 1500
+            clave_gem = _clave_bloqueo_prov("gemini", gemini_key)
+            clave_cf = _clave_bloqueo_prov("cloudflare", cf_token)
 
-        for ronda_v3 in (1, 2):
-            claves_v3_429: list[tuple] = []
-            # 1) Principal: Gemini (gemini-3.6-flash primero, luego gemini-3.5-flash-lite)
-            if gemini_key and not _llm_bloqueado(("gemini",)):
-                prov_gem = dict(catalogo["gemini"])
-                prov_gem["key"] = gemini_key
-                modelos_gem = list(dict.fromkeys(
-                    ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
-                    + list(prov_gem.get("vision_models") or GEMINI_MODELS)
-                ))
-                for modelo in modelos_gem:
-                    if _llm_bloqueado(("gemini",)):
-                        break
-                    if _ENFRIAMIENTO_429.en_enfriamiento(("gemini", modelo), nombre_log=f"gemini/{modelo}"):
-                        claves_v3_429.append(("gemini", modelo))
-                        continue
-                    if _llm_bloqueado(("gemini", modelo)):
-                        continue
-                    for intento_red in (1, 2):
-                        try:
-                            texto, _motivo, tok = _llm_http_chat(prov_gem, modelo, contenido, 0.25, 2048, 35.0, thinking_budget=0)
-                            if texto and texto.strip():
-                                _ENFRIAMIENTO_429.registrar_exito(("gemini", modelo))
-                                _registrar_uso(prov_gem, modelo, tok or 2000)
-                                datos = extraer_json(texto)
-                                if isinstance(datos, list) and datos and isinstance(datos[0], dict):
-                                    respuesta = datos[0]
-                                    print(f"👁️ Vision V3 (gemini/{modelo}) analizó '{champ} - {tipo_ev}'.")
-                                    break
+            for ronda_v3 in (1, 2):
+                claves_v3_429: list[tuple] = []
+                # 1) Principal: Gemini (gemini-3.6-flash primero, luego gemini-3.5-flash-lite)
+                if gemini_key and not _llm_bloqueado(clave_gem) and not _llm_bloqueado(("gemini",)):
+                    prov_gem = dict(catalogo["gemini"])
+                    prov_gem["key"] = gemini_key
+                    modelos_gem = list(dict.fromkeys(
+                        ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+                        + list(prov_gem.get("vision_models") or GEMINI_MODELS)
+                    ))
+                    for modelo in modelos_gem:
+                        if _llm_bloqueado(clave_gem) or _llm_bloqueado(("gemini",)):
                             break
-                        except urllib.error.HTTPError as e:
+                        if _ENFRIAMIENTO_429.en_enfriamiento(("gemini", modelo), nombre_log=f"gemini/{modelo}"):
+                            claves_v3_429.append(("gemini", modelo))
+                            continue
+                        if _llm_bloqueado((("gemini", modelo))):
+                            continue
+                        if not _reservar_cupo(prov_gem, modelo, tok_est_v3):
+                            continue
+                        for intento_red in (1, 2):
                             try:
-                                det_v3 = e.read().decode("utf-8", errors="replace")
-                            except Exception:
-                                det_v3 = ""
-                            if es_error_429_o_cuota(e.code, det_v3):
-                                _ENFRIAMIENTO_429.registrar_429(
-                                    ("gemini", modelo),
-                                    cuerpo=det_v3,
-                                    retry_after=_llm_espera_429(e, det_v3),
-                                    nombre_log=f"gemini/{modelo}",
-                                )
-                                claves_v3_429.append(("gemini", modelo))
-                            else:
-                                print(f"⚠️ Vision V3 (gemini/{modelo}) falló: HTTP {e.code}")
-                                if e.code == 404:
-                                    _llm_bloquear(("gemini", modelo))
-                                elif e.code in (401, 403):
-                                    _llm_bloquear(("gemini",))
+                                texto, _motivo, tok = _llm_http_chat(prov_gem, modelo, contenido, 0.25, 2048, 35.0, thinking_budget=0)
+                                if texto and texto.strip():
+                                    _ENFRIAMIENTO_429.registrar_exito(("gemini", modelo))
+                                    _registrar_uso(prov_gem, modelo, tok or 2000)
+                                    datos = extraer_json(texto)
+                                    if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                                        respuesta = datos[0]
+                                        print(f"👁️ Vision V3 (gemini/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                                        break
+                                break
+                            except urllib.error.HTTPError as e:
+                                try:
+                                    det_v3 = e.read().decode("utf-8", errors="replace")
+                                except Exception:
+                                    det_v3 = ""
+                                if es_error_429_o_cuota(e.code, det_v3):
+                                    _ENFRIAMIENTO_429.registrar_429(
+                                        ("gemini", modelo),
+                                        cuerpo=det_v3,
+                                        retry_after=_llm_espera_429(e, det_v3),
+                                        nombre_log=f"gemini/{modelo}",
+                                    )
+                                    claves_v3_429.append(("gemini", modelo))
+                                else:
+                                    print(f"⚠️ Vision V3 (gemini/{modelo}) falló: HTTP {e.code}")
+                                    if e.code == 404:
+                                        _llm_bloquear(("gemini", modelo))
+                                    elif e.code in (401, 403):
+                                        _llm_bloquear(clave_gem)
+                                break
+                            except (OSError, TimeoutError) as e:
+                                if intento_red == 1:
+                                    print(f"⚠️ Vision V3 (gemini/{modelo}) timeout/red ({e}); reintentando una vez...")
+                                    continue
+                                print(f"⚠️ Vision V3 (gemini/{modelo}) falló por red/timeout: {e}")
+                                break
+                            except Exception as e:
+                                print(f"⚠️ Vision V3 (gemini/{modelo}) falló: {e}")
+                                break
+                        if respuesta or _llm_bloqueado(clave_gem) or _llm_bloqueado(("gemini",)):
                             break
-                        except (OSError, TimeoutError) as e:
-                            if intento_red == 1:
-                                print(f"⚠️ Vision V3 (gemini/{modelo}) timeout/red ({e}); reintentando una vez...")
-                                continue
-                            print(f"⚠️ Vision V3 (gemini/{modelo}) falló por red/timeout: {e}")
-                            break
-                        except Exception as e:
-                            print(f"⚠️ Vision V3 (gemini/{modelo}) falló: {e}")
-                            break
-                    if respuesta or _llm_bloqueado(("gemini",)):
-                        break
 
-            # 2) Respaldo automático: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
-            if not respuesta and cf_account and cf_token and not _llm_bloqueado(("cloudflare",)):
-                prov_cf = dict(catalogo["cloudflare"])
-                prov_cf["base_url"] = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
-                prov_cf["key"] = cf_token
-                modelos_cf = list(prov_cf.get("vision_models") or ["@cf/meta/llama-4-scout-17b-16e-instruct"])
-                for modelo in modelos_cf:
-                    if _llm_bloqueado(("cloudflare",)):
-                        break
-                    if _ENFRIAMIENTO_429.en_enfriamiento(("cloudflare", modelo), nombre_log=f"cloudflare/{modelo}"):
-                        claves_v3_429.append(("cloudflare", modelo))
-                        continue
-                    if _llm_bloqueado(("cloudflare", modelo)):
-                        continue
-                    for intento_red in (1, 2):
-                        try:
-                            texto, _motivo, tok = _llm_http_chat(prov_cf, modelo, contenido, 0.25, 1500, 35.0)
-                            if texto and texto.strip():
-                                _ENFRIAMIENTO_429.registrar_exito(("cloudflare", modelo))
-                                _registrar_uso(prov_cf, modelo, tok or 2000)
-                                datos = extraer_json(texto)
-                                if isinstance(datos, list) and datos and isinstance(datos[0], dict):
-                                    respuesta = datos[0]
-                                    print(f"👁️ Vision V3 respaldo (cloudflare/{modelo}) analizó '{champ} - {tipo_ev}'.")
-                                    break
+                # 2) Respaldo automático: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
+                if not respuesta and cf_account and cf_token and not _llm_bloqueado(clave_cf) and not _llm_bloqueado(("cloudflare",)):
+                    prov_cf = dict(catalogo["cloudflare"])
+                    prov_cf["base_url"] = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
+                    prov_cf["key"] = cf_token
+                    modelos_cf = list(prov_cf.get("vision_models") or ["@cf/meta/llama-4-scout-17b-16e-instruct"])
+                    for modelo in modelos_cf:
+                        if _llm_bloqueado(clave_cf) or _llm_bloqueado(("cloudflare",)):
                             break
-                        except urllib.error.HTTPError as e:
+                        if _ENFRIAMIENTO_429.en_enfriamiento(("cloudflare", modelo), nombre_log=f"cloudflare/{modelo}"):
+                            claves_v3_429.append(("cloudflare", modelo))
+                            continue
+                        if _llm_bloqueado(("cloudflare", modelo)):
+                            continue
+                        if not _reservar_cupo(prov_cf, modelo, tok_est_v3):
+                            continue
+                        for intento_red in (1, 2):
                             try:
-                                det_cf = e.read().decode("utf-8", errors="replace")
-                            except Exception:
-                                det_cf = ""
-                            if es_error_429_o_cuota(e.code, det_cf):
-                                _ENFRIAMIENTO_429.registrar_429(
-                                    ("cloudflare", modelo),
-                                    cuerpo=det_cf,
-                                    retry_after=_llm_espera_429(e, det_cf),
-                                    nombre_log=f"cloudflare/{modelo}",
-                                )
-                                claves_v3_429.append(("cloudflare", modelo))
-                            else:
-                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: HTTP {e.code}")
-                                if e.code in (401, 403):
-                                    _llm_bloquear(("cloudflare",))
+                                texto, _motivo, tok = _llm_http_chat(prov_cf, modelo, contenido, 0.25, 1500, 35.0)
+                                if texto and texto.strip():
+                                    _ENFRIAMIENTO_429.registrar_exito(("cloudflare", modelo))
+                                    _registrar_uso(prov_cf, modelo, tok or 2000)
+                                    datos = extraer_json(texto)
+                                    if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                                        respuesta = datos[0]
+                                        print(f"👁️ Vision V3 respaldo (cloudflare/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                                        break
+                                break
+                            except urllib.error.HTTPError as e:
+                                try:
+                                    det_cf = e.read().decode("utf-8", errors="replace")
+                                except Exception:
+                                    det_cf = ""
+                                if es_error_429_o_cuota(e.code, det_cf):
+                                    _ENFRIAMIENTO_429.registrar_429(
+                                        ("cloudflare", modelo),
+                                        cuerpo=det_cf,
+                                        retry_after=_llm_espera_429(e, det_cf),
+                                        nombre_log=f"cloudflare/{modelo}",
+                                    )
+                                    claves_v3_429.append(("cloudflare", modelo))
+                                else:
+                                    print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: HTTP {e.code}")
+                                    if e.code in (401, 403):
+                                        _llm_bloquear(clave_cf)
+                                break
+                            except (OSError, TimeoutError) as e:
+                                if intento_red == 1:
+                                    print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) timeout/red ({e}); reintentando una vez...")
+                                    continue
+                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló por red/timeout: {e}")
+                                break
+                            except Exception as e:
+                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: {e}")
+                                break
+                        if respuesta or _llm_bloqueado(clave_cf) or _llm_bloqueado(("cloudflare",)):
                             break
-                        except (OSError, TimeoutError) as e:
-                            if intento_red == 1:
-                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) timeout/red ({e}); reintentando una vez...")
-                                continue
-                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló por red/timeout: {e}")
-                            break
-                        except Exception as e:
-                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: {e}")
-                            break
-                    if respuesta or _llm_bloqueado(("cloudflare",)):
-                        break
 
-            if respuesta:
-                break
-            if ronda_v3 == 1 and claves_v3_429:
-                cl_prox, rest_s, es_diario = _ENFRIAMIENTO_429.proximo_a_liberarse(claves_v3_429)
-                if cl_prox is not None and rest_s > 0:
-                    nombre_prox = "/".join(str(x) for x in cl_prox)
-                    if es_diario and rest_s > _ENFRIAMIENTO_429.max_s:
+                if respuesta:
+                    break
+                if ronda_v3 == 1 and claves_v3_429:
+                    cl_prox, rest_s, es_diario = _ENFRIAMIENTO_429.proximo_a_liberarse(claves_v3_429)
+                    if cl_prox is not None and rest_s > 0:
+                        nombre_prox = "/".join(str(x) for x in cl_prox)
+                        if es_diario and rest_s > _ENFRIAMIENTO_429.max_s:
+                            print(
+                                f"⚠️ Vision V3: todos los modelos agotaron su cuota diaria (próximo: "
+                                f"{nombre_prox} en {int(round(rest_s / 60.0))} min)."
+                            )
+                            break
                         print(
-                            f"⚠️ Vision V3: todos los modelos agotaron su cuota diaria (próximo: "
-                            f"{nombre_prox} en {int(round(rest_s / 60.0))} min)."
+                            f"⏳ Vision V3: todos los modelos en enfriamiento por 429; "
+                            f"esperando {int(round(rest_s))} s a que se libere {nombre_prox}..."
                         )
-                        break
-                    print(
-                        f"⏳ Vision V3: todos los modelos en enfriamiento por 429; "
-                        f"esperando {int(round(rest_s))} s a que se libere {nombre_prox}..."
-                    )
-                    time.sleep(rest_s)
-                    continue
-            break
-
-        if grilla is not None:
-            try:
-                grilla.unlink(missing_ok=True)
-            except OSError:
-                pass
+                        time.sleep(rest_s)
+                        continue
+                break
+        finally:
+            if grilla is not None:
+                try:
+                    grilla.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
         if not respuesta:
             return corte

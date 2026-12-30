@@ -970,7 +970,9 @@ def _gemini_call(api_key, prompt, user_text, timeout=20) -> str:
     last_err = ""
     tried_vertex = False
     for url in urls:
-        for usar_thinking in (True, False):
+        soporta_thinking = ("2.5-flash" in url.lower()) and ("pro" not in url.lower())
+        intentos_thinking = (True, False) if soporta_thinking else (False,)
+        for usar_thinking in intentos_thinking:
             cfg_act = dict(gen_cfg) if usar_thinking else {k: v for k, v in gen_cfg.items() if k != "thinking_config"}
             body = {
                 "contents": [
