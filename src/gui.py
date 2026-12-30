@@ -655,9 +655,31 @@ def cargar_config() -> dict:
     return data
 
 
+_CONFIG_LOCK = threading.RLock()
+
+
 def guardar_config(data: dict) -> None:
     limpio = {k: v for k, v in data.items() if k != "top_n_clips"} if isinstance(data, dict) else data
-    _config_path().write_text(json.dumps(limpio, indent=2, ensure_ascii=False), encoding="utf-8")
+    contenido = json.dumps(limpio, indent=2, ensure_ascii=False)
+    cp = _config_path()
+    with _CONFIG_LOCK:
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=cp.name + ".", suffix=".tmp", dir=str(cp.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(contenido)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, cp)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
 
 def aplicar_perfil_retencion(config=None) -> None:
@@ -705,7 +727,13 @@ def entorno_desde_config(config: dict) -> dict:
     env["MODO_ANALISIS"] = str(config.get("modo_analisis", "candidatos"))
     env["VISION"] = "1" if config.get("vision", True) else "0"
     env["MAX_CLIPS_POR_VOD"] = str(int(config.get("max_clips_por_vod", 20)))
-    env["USAR_CLIENTE_LOL"] = "1"
+    _pid_env = str(config.get("perfil_juego") or "lol").strip().lower() if isinstance(config, dict) else "lol"
+    try:
+        import perfiles_juego as _pj_env
+        _usar_lol = bool(_pj_env.obtener_perfil_juego({"perfil_juego": _pid_env}).get("usar_logger", False))
+    except Exception:
+        _usar_lol = _pid_env == "lol"
+    env["USAR_CLIENTE_LOL"] = "1" if _usar_lol else "0"
     wm_cfg = str(config.get("whisper_modelo") or "").strip()
     if wm_cfg:
         env["WHISPER_CPP_MODEL"] = wm_cfg
@@ -3063,6 +3091,7 @@ def main(page: ft.Page) -> None:
         {
             "page": page,
             "config": config,
+            "config_lock": _CONFIG_LOCK,
             "main_mod": main_mod,
             "updater": updater,
             "cargar_config": cargar_config,

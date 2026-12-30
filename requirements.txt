@@ -1,8 +1,17 @@
 numpy
 opencv-python
+Pillow
+flet
+flet-desktop
+flet-video
+faster-whisper
+tzdata
+python-dotenv
 google-api-python-client
 google-auth-oauthlib
 playwright
 psutil
 yt-dlp
+# Opcional (solo si usás el proveedor Cohere en ia_clientes.py):
+cohere
 # ffmpeg y ffprobe se resuelven por PATH o junto al ejecutable (igual que main.py)

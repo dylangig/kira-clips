@@ -1,5 +1,7 @@
 import json
 import os
+import sys
+import types
 import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -7,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+import pub_tiktok
 import publicador
 
 
@@ -47,7 +50,7 @@ def test_youtube_activo_se_omite(monkeypatch, tmp_path):
     clip = _make_clip(tmp_path)
     clave = clip.name
     reg_path = _setup_registro(tmp_path, clave)
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
 
     monkeypatch.setattr(publicador, "_verificar_video_youtube", lambda vid: True)
 
@@ -69,7 +72,7 @@ def test_youtube_borrado_limpia_y_resube(monkeypatch, tmp_path):
     clip = _make_clip(tmp_path)
     clave = clip.name
     reg_path = _setup_registro(tmp_path, clave, video_id="borrado1")
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
 
     monkeypatch.setattr(publicador, "_verificar_video_youtube", lambda vid: False)
 
@@ -93,7 +96,7 @@ def test_forzar_resube_sin_verificar(monkeypatch, tmp_path):
     clip = _make_clip(tmp_path)
     clave = clip.name
     reg_path = _setup_registro(tmp_path, clave)
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
 
     def no_deberia_llamarse(vid):
         raise AssertionError("No debería verificar con --forzar")
@@ -136,7 +139,8 @@ def test_tiktok_404_resube(monkeypatch, tmp_path):
         "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0},
     }
     reg_path.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
+    _mock_playwright_tiktok(monkeypatch)
 
     def fake_urlopen(req, timeout=15):
         raise urllib.error.HTTPError(req.full_url, 404, "not found", {}, None)
@@ -158,23 +162,23 @@ def test_tiktok_404_resube(monkeypatch, tmp_path):
 
 
 # ------------------------------------------------------------------ Nuevos tests (hardening)
-def test_recuperacion_desde_bak(tmp_path):
+def test_recuperacion_desde_bak(monkeypatch, tmp_path):
     reg_path = tmp_path / "publicaciones.json"
     bak_path = tmp_path / "publicaciones.json.bak"
     reg_path.write_text("{corrupt", encoding="utf-8")
     valid = {"clips": {}, "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0}}
     bak_path.write_text(json.dumps(valid), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
     data = publicador._cargar_registro()
     assert data == valid
 
 
-def test_doble_corrupcion_aborta(tmp_path):
+def test_doble_corrupcion_aborta(monkeypatch, tmp_path):
     reg_path = tmp_path / "publicaciones.json"
     bak_path = tmp_path / "publicaciones.json.bak"
     reg_path.write_text("{corrupt", encoding="utf-8")
     bak_path.write_text("{corrupt2", encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
     with pytest.raises(RuntimeError):
         publicador._cargar_registro()
     # se creó una copia con timestamp
@@ -182,9 +186,9 @@ def test_doble_corrupcion_aborta(tmp_path):
     assert len(copias) >= 1
 
 
-def test_lock_activo_bloquea(tmp_path):
-    publicador.BASE_DIR = tmp_path
-    publicador.REGISTRO_PATH = tmp_path / "publicaciones.json"
+def test_lock_activo_bloquea(monkeypatch, tmp_path):
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", tmp_path / "publicaciones.json")
     lock = tmp_path / "publicador.lock"
     lock.write_text(str(os.getpid()), encoding="utf-8")
     with pytest.raises((RuntimeError, FileExistsError, BlockingIOError)):
@@ -192,9 +196,9 @@ def test_lock_activo_bloquea(tmp_path):
             pass
 
 
-def test_lock_pid_muerto_se_limpia(tmp_path):
-    publicador.BASE_DIR = tmp_path
-    publicador.REGISTRO_PATH = tmp_path / "publicaciones.json"
+def test_lock_pid_muerto_se_limpia(monkeypatch, tmp_path):
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", tmp_path / "publicaciones.json")
     lock = tmp_path / "publicador.lock"
     lock.write_text("999999", encoding="utf-8")
     with publicador._lock_publicador():
@@ -206,13 +210,9 @@ def test_cuota_youtube_no_frena_tiktok(monkeypatch, tmp_path):
     clip = _make_clip(tmp_path)
     clave = clip.name
     reg_path = tmp_path / "publicaciones.json"
-    reg = {
-        "clips": {clave: {"youtube": None, "tiktok": None}},
-        "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": publicador.YT_MAX_DIARIO},
-    }
-    reg_path.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
-    publicador.BASE_DIR = tmp_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    _mock_playwright_tiktok(monkeypatch)
 
     def fail_yt(*a, **k):
         raise AssertionError("no debería subir youtube")
@@ -227,12 +227,32 @@ def test_cuota_youtube_no_frena_tiktok(monkeypatch, tmp_path):
 
     monkeypatch.setattr(publicador, "subir_tiktok", fake_tt)
 
+    # Regla vigente v4.7.4: un clip nuevo con ambas redes activas y cuota YT agotada pospone TikTok.
+    reg_nuevo = {
+        "clips": {clave: {"youtube": None, "tiktok": None}},
+        "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": publicador.YT_MAX_DIARIO},
+    }
+    reg_path.write_text(json.dumps(reg_nuevo, ensure_ascii=False), encoding="utf-8")
     publicador.publicar_clips(ruta=clip, dry_run=False)
+    assert llamadas["n"] == 0
 
+    # Si YouTube ya completó ese clip (parcial pendiente en TikTok), la cuota YT no frena TikTok.
+    reg_parcial = {
+        "clips": {
+            clave: {
+                "youtube": {"estado": "publicado", "video_id": "ok1", "url": "u", "fecha": "f", "plataforma": "youtube"},
+                "tiktok": None,
+            }
+        },
+        "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": publicador.YT_MAX_DIARIO},
+    }
+    reg_path.write_text(json.dumps(reg_parcial, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(publicador, "_verificar_video_youtube", lambda vid: True)
+    publicador.publicar_clips(ruta=clip, dry_run=False)
     assert llamadas["n"] == 1
 
 
-def test_encadenamiento_cada_horas(tmp_path):
+def test_encadenamiento_cada_horas(monkeypatch, tmp_path):
     reg_path = tmp_path / "publicaciones.json"
     now = datetime.now(timezone.utc)
     far = now + timedelta(hours=5)
@@ -243,7 +263,7 @@ def test_encadenamiento_cada_horas(tmp_path):
         "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0},
     }
     reg_path.write_text(json.dumps(reg), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
 
     slot1 = publicador._proximo_slot_youtube(reg, 2)
     assert slot1 >= far + timedelta(hours=2) - timedelta(seconds=5)
@@ -264,8 +284,9 @@ def test_fallo_parcial_entre_plataformas(monkeypatch, tmp_path):
         "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0},
     }
     reg_path.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
-    publicador.BASE_DIR = tmp_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    _mock_playwright_tiktok(monkeypatch)
 
     def fake_yt(*a, **k):
         raise RuntimeError("yt fail")
@@ -297,9 +318,14 @@ def _fake_playwright_page():
             s = self.selector.lower()
             if "captcha" in s:
                 return 0
-            if ("publicar" in s or "post" in s or "publish" in s):
-                return 1
-            if "input[type='file']" in s:
+            if (
+                "publicar" in s
+                or "post" in s
+                or "publish" in s
+                or "input[type='file']" in s
+                or s == "video"
+                or "contenteditable" in s
+            ):
                 return 1
             return 0
 
@@ -316,6 +342,24 @@ def _fake_playwright_page():
         def set_input_files(self, *a, **k):
             return None
 
+        def inner_text(self, *a, **k):
+            return ""
+
+        def is_visible(self, *a, **k):
+            return True
+
+        def is_enabled(self, *a, **k):
+            return True
+
+        def is_disabled(self, *a, **k):
+            return False
+
+        def bounding_box(self, *a, **k):
+            return None
+
+        def scroll_into_view_if_needed(self, *a, **k):
+            return None
+
     class _Keyboard:
         def press(self, *a, **k):
             return None
@@ -323,8 +367,12 @@ def _fake_playwright_page():
         def insert_text(self, *a, **k):
             return None
 
+        def type(self, *a, **k):
+            return None
+
     class _Page:
         url = "https://www.tiktok.com/tiktokstudio/upload"
+        frames = []
 
         def goto(self, *a, **k):
             return None
@@ -341,6 +389,9 @@ def _fake_playwright_page():
         def screenshot(self, *a, **k):
             return None
 
+        def close(self, *a, **k):
+            return None
+
         @property
         def keyboard(self):
             return _Keyboard()
@@ -348,20 +399,49 @@ def _fake_playwright_page():
     return _Page()
 
 
-def test_tiktok_queda_en_upload_lanza_error(monkeypatch, tmp_path):
-    clip = _make_clip(tmp_path)
-    page = _fake_playwright_page()
+def _mock_playwright_tiktok(monkeypatch, page=None):
+    page_eff = page if page is not None else _fake_playwright_page()
     ctx = type("Ctx", (), {"closed": False})()
-    ctx.new_page = lambda: page
+    ctx.new_page = lambda: page_eff
     ctx.close = lambda: setattr(ctx, "closed", True)
-
-    monkeypatch.setattr(publicador, "_abrir_contexto_tiktok", lambda p: ctx)
 
     class _PW:
         def start(self):
             return self
 
+        def stop(self):
+            return None
+
+    mod_pw = types.ModuleType("playwright.sync_api")
+    mod_pw.sync_playwright = lambda: _PW()
+    mod_parent = sys.modules.get("playwright") or types.ModuleType("playwright")
+    mod_parent.sync_api = mod_pw
+    monkeypatch.setitem(sys.modules, "playwright", mod_parent)
+    monkeypatch.setitem(sys.modules, "playwright.sync_api", mod_pw)
     monkeypatch.setattr(publicador, "sync_playwright", lambda: _PW())
+    monkeypatch.setattr(publicador, "_abrir_contexto_tiktok", lambda p: ctx)
+    monkeypatch.setattr(pub_tiktok, "_abrir_contexto_tiktok", lambda p: ctx)
+    return ctx
+
+
+def _patch_fast_tiktok_upload(monkeypatch):
+    reloj = {"t": 1000.0}
+
+    def _fast_time():
+        reloj["t"] += 50.0
+        return reloj["t"]
+
+    monkeypatch.setattr(pub_tiktok, "_esperar_indicador_subida_tiktok", lambda *a, **k: True)
+    monkeypatch.setattr(pub_tiktok, "_instalar_interceptor_cover_tiktok", lambda *a, **k: None)
+    monkeypatch.setattr(pub_tiktok, "_borrar_editor_hasta_vacio", lambda *a, **k: None)
+    monkeypatch.setattr(pub_tiktok, "time", types.SimpleNamespace(time=_fast_time, sleep=lambda *_: None))
+
+
+def test_tiktok_queda_en_upload_lanza_error(monkeypatch, tmp_path):
+    clip = _make_clip(tmp_path)
+    page = _fake_playwright_page()
+    ctx = _mock_playwright_tiktok(monkeypatch, page=page)
+    _patch_fast_tiktok_upload(monkeypatch)
 
     with pytest.raises(RuntimeError):
         publicador.subir_tiktok(clip)
@@ -376,21 +456,12 @@ def test_publicar_clips_tiktok_upload_no_marca_publicado(monkeypatch, tmp_path):
     reg = {"clips": {clave: {"youtube": None, "tiktok": None}},
            "youtube_hoy": {"fecha": publicador._fecha_hoy(), "cantidad": 0}}
     reg_path.write_text(json.dumps(reg, ensure_ascii=False), encoding="utf-8")
-    publicador.REGISTRO_PATH = reg_path
-    publicador.BASE_DIR = tmp_path
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", reg_path)
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
 
     page = _fake_playwright_page()
-    ctx = type("Ctx", (), {"closed": False})()
-    ctx.new_page = lambda: page
-    ctx.close = lambda: setattr(ctx, "closed", True)
-
-    monkeypatch.setattr(publicador, "_abrir_contexto_tiktok", lambda p: ctx)
-
-    class _PW:
-        def start(self):
-            return self
-
-    monkeypatch.setattr(publicador, "sync_playwright", lambda: _PW())
+    ctx = _mock_playwright_tiktok(monkeypatch, page=page)
+    _patch_fast_tiktok_upload(monkeypatch)
 
     publicador.publicar_clips(ruta=clip, solo_tiktok=True, dry_run=False)
 
@@ -400,7 +471,7 @@ def test_publicar_clips_tiktok_upload_no_marca_publicado(monkeypatch, tmp_path):
 
 
 # ------------------------------------------------------------------ Tests carpeta curada
-def test_descubrimiento_mixto_y_orden_cronologico(tmp_path):
+def test_descubrimiento_mixto_y_orden_cronologico(monkeypatch, tmp_path):
     cola = tmp_path / "cola"
     cola.mkdir()
     # carpeta de clip
@@ -419,7 +490,7 @@ def test_descubrimiento_mixto_y_orden_cronologico(tmp_path):
     # ajustar mtime de la carpeta para que quede primero
     os.utime(folder / "video.mp4", (500, 500))
 
-    publicador.BASE_DIR = tmp_path
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
     clips = publicador.descubrir_clips(cola)
     ids = [ (c.stem if c.is_file() else c.name) for c in clips ]
     assert "ClipCarpeta" in ids
@@ -461,8 +532,9 @@ def test_mover_al_publicar_true_mueve_clip(monkeypatch, tmp_path):
         json.dumps({"carpeta_cola": "Clips_Para_Publicar", "intervalo_horas": 4, "mover_al_publicar": True}),
         encoding="utf-8",
     )
-    publicador.BASE_DIR = tmp_path
-    publicador.REGISTRO_PATH = tmp_path / "publicaciones.json"
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", tmp_path / "publicaciones.json")
+    _mock_playwright_tiktok(monkeypatch)
 
     monkeypatch.setattr(publicador, "subir_youtube", lambda *a, **k: {
         "estado": "publicado", "video_id": "v", "url": "u", "fecha": "f", "plataforma": "youtube"})
@@ -527,7 +599,7 @@ def test_comando_publicador_resuelve_motor_exe_en_parent(monkeypatch, tmp_path):
 
 
 
-def test_titulo_manual_prevalece_y_tiktok_sin_shorts(tmp_path):
+def test_titulo_manual_prevalece_y_tiktok_sin_shorts(monkeypatch, tmp_path):
     clip = tmp_path / "clipmanual"
     clip.mkdir()
     (clip / "video.mp4").write_bytes(b"fake")
@@ -545,7 +617,7 @@ def test_titulo_manual_prevalece_y_tiktok_sin_shorts(tmp_path):
         f"TÍTULO: {manual}\nDESCRIPCIÓN / RAZÓN:\nDesc\nHASHTAGS: #lol #Shorts\n",
         encoding="utf-8",
     )
-    publicador.BASE_DIR = tmp_path
+    monkeypatch.setattr(publicador, "BASE_DIR", tmp_path)
     meta = publicador.leer_metadata(clip)
     assert meta["youtube_titulo"] == manual
     assert "#Shorts" not in meta["tiktok_texto"]

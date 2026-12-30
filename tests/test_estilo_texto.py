@@ -6,6 +6,7 @@ import base64
 from pathlib import Path
 
 from PIL import Image
+import pytest
 
 import render_graficos
 import subtitulos_ass
@@ -186,6 +187,7 @@ def test_onboarding_condicion_y_construccion(monkeypatch):
     assert dlg_nov is not None and getattr(p, "dlg", None) is dlg_nov
 
 
+@pytest.mark.slow
 def test_barra_progreso_ffmpeg_avanza_con_el_tiempo(tmp_path: Path):
     import os
     import shutil

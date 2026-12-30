@@ -44,6 +44,7 @@ a = Analysis(
         (str(ASSETS / 'ref_encuadre_default.png'), 'assets'),
     ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas + yt_dlp_datas,
     hiddenimports=_COMMON_HIDDEN + [
+        'updater',
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',
         'ui.estadisticas', 'ui.config', 'ui.onboarding',
     ] + flet_desktop_hiddenimports,

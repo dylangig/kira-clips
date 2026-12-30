@@ -185,3 +185,4 @@ def test_aplicar_portada_tiktok_falla_sin_tab_usa_fallback(monkeypatch, tmp_path
     monkeypatch.setattr(publicador, "preparar_video_con_portada_fallback", fake_fallback)
     with pytest.raises(RuntimeError):
         publicador._aplicar_portada_tiktok(page, portada, lambda *a, **k: None)
+    assert called["n"] == 0

@@ -556,9 +556,12 @@ def guardar_plan_cortes(ruta_json: str, partida: dict, plan: dict) -> str:
 def cargar_plan_cortes(ruta_json: str) -> dict:
     """Lee desde disco un plan de cortes en JSON UTF-8."""
     origen = Path(ruta_json)
-    datos = json.loads(origen.read_text(encoding="utf-8"))
+    try:
+        datos = json.loads(origen.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
     if not isinstance(datos, dict):
-        raise ValueError(f"El plan de cortes en '{ruta_json}' no es un objeto JSON válido.")
+        return {}
     return datos
 
 

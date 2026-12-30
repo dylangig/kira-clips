@@ -284,6 +284,8 @@ def _cargar_registro() -> dict:
 
 
 def _guardar_registro(registro: dict) -> None:
+    import shutil
+
     tmp_path: Path | None = None
     try:
         path = globals()["REGISTRO_PATH"]
@@ -295,12 +297,12 @@ def _guardar_registro(registro: dict) -> None:
             f.write(json.dumps(registro, ensure_ascii=False, indent=2))
             f.flush()
             os.fsync(f.fileno())
-        # Respaldo del archivo válido anterior (copia/reemplazo tolerante a locks transitorios en Windows)
+        # Copiar respaldo del archivo válido anterior SIN moverlo antes del reemplazo atómico.
         if path.exists():
             try:
                 prev = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(prev, dict):
-                    os.replace(path, bak)
+                    shutil.copy2(path, bak)
             except (OSError, ValueError, json.JSONDecodeError):
                 # Si no es válido o está en lectura transitoria, continuamos con el reemplazo atómico
                 pass
@@ -319,6 +321,7 @@ def _guardar_registro(registro: dict) -> None:
             raise ultimo_err
     except OSError as e:
         print(f"⚠️ No se pudo guardar el registro de publicaciones: {e}")
+        raise
     finally:
         if tmp_path is not None:
             try:
@@ -1020,36 +1023,49 @@ def auto_rellenar_cola_desde_listos(base_dir, config=None):
     except Exception:
         pass
 
-    # Identificadores ya publicados/programados.
+    # Identificadores ya publicados/programados (con fallback resiliente a .bak).
     descartados = set()
     reg_path = base / "publicaciones.json"
-    try:
-        if reg_path.exists():
-            reg = json.loads(reg_path.read_text(encoding="utf-8"))
-            if isinstance(reg, dict):
-                clips = reg.get("clips", {})
-                if isinstance(clips, dict):
-                    for clave, data in clips.items():
-                        descartar = False
-                        if isinstance(data, dict):
-                            # estado a nivel superior
-                            est_top = data.get("estado") or data.get("status") or data.get("state")
-                            if str(est_top or "").lower() in ("publicado", "programado", "published", "scheduled"):
-                                descartar = True
-                            for plat in ("youtube", "tiktok"):
-                                val = data.get(plat)
-                                if isinstance(val, dict):
-                                    est = val.get("estado") or val.get("status") or val.get("state")
-                                else:
-                                    est = val
-                                if str(est or "").lower() in ("publicado", "programado", "published", "scheduled"):
-                                    descartar = True
+    bak_path = reg_path.with_name(reg_path.name + ".bak")
+    reg: dict | None = None
+    if reg_path.exists() or bak_path.exists():
+        for cand_reg in (reg_path, bak_path):
+            if not cand_reg.exists():
+                continue
+            try:
+                parsed_reg = json.loads(cand_reg.read_text(encoding="utf-8"))
+                if isinstance(parsed_reg, dict):
+                    reg = parsed_reg
+                    break
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+        if reg is None:
+            print(
+                f"⚠️ No se pudo leer {reg_path} ni su respaldo {bak_path}; "
+                "se omite auto-relleno para evitar re-encolar clips ya publicados."
+            )
+            return None
+        clips = reg.get("clips", {})
+        if isinstance(clips, dict):
+            for clave, data in clips.items():
+                descartar = False
+                if isinstance(data, dict):
+                    # estado a nivel superior
+                    est_top = data.get("estado") or data.get("status") or data.get("state")
+                    if str(est_top or "").lower() in ("publicado", "programado", "published", "scheduled"):
+                        descartar = True
+                    for plat in ("youtube", "tiktok"):
+                        val = data.get(plat)
+                        if isinstance(val, dict):
+                            est = val.get("estado") or val.get("status") or val.get("state")
                         else:
+                            est = val
+                        if str(est or "").lower() in ("publicado", "programado", "published", "scheduled"):
                             descartar = True
-                        if descartar:
-                            descartados.add(str(clave))
-    except (OSError, ValueError, json.JSONDecodeError):
-        pass
+                else:
+                    descartar = True
+                if descartar:
+                    descartados.add(str(clave))
 
     # Clips ya archivados en Clips_Publicados.
     if publicados_dir.exists():

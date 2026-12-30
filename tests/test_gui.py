@@ -13,6 +13,8 @@ def test_main_instancia_widgets_sin_errores_de_parametros():
     """Simula main(page) con un mock de ft.Page para detectar TypeError
     por argumentos no soportados en widgets (ej. RangeSlider.thumb_color)
     antes de compilar."""
+    import threading
+
     page = MagicMock()
     page.window = MagicMock()
     page.run_task = lambda *a, **k: None
@@ -23,6 +25,10 @@ def test_main_instancia_widgets_sin_errores_de_parametros():
 
     # Se agregó el árbol principal a la página.
     assert page.add.called
+    # Hermeticidad: no debe arrancar hilos reales de MonitorActualizaciones ni _iniciar_timer_cupo.
+    hilos = threading.enumerate()
+    assert not any(t.name == "MonitorActualizaciones" for t in hilos)
+    assert not any("_iniciar_timer_cupo" in str(getattr(getattr(t, "_target", None), "__qualname__", "")) for t in hilos)
 
 
 def test_arranque_interfaz_cuatro_pestanas():

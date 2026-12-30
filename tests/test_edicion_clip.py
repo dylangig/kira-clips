@@ -333,7 +333,6 @@ def test_quedarse_con_version_mueve_hermanas_a_descartados(tmp_path):
     assert (vod / "_descartados" / "Clip_01_Solo_v3").is_dir()
 
 
-@pytest.mark.slow
 def test_publicador_deduplica_versiones_vN_y_evita_reencolar_hermanas(tmp_path):
     import shutil
     import publicador

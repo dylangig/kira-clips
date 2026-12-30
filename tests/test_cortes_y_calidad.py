@@ -1,6 +1,8 @@
 import os
 from pathlib import Path
 
+import pytest
+
 import main
 
 
@@ -738,6 +740,7 @@ def test_snapshot_descartar_parciales_cronometro_y_cierre_stepper(tmp_path):
     ]
 
 
+@pytest.mark.slow
 def test_arbol_procesos_suspender_reanudar_y_detener_real():
     import subprocess
     import sys

@@ -857,6 +857,39 @@ def _hashtags_para_perfil_activo() -> str:
     return HASHTAGS
 
 
+def _calcular_momentos_rel(corte: dict | None, existente: dict | None = None) -> list[float]:
+    """Calcula timestamps relativos (s) de los momentos clave dentro del recorte [0, dur]."""
+    corte = corte if isinstance(corte, dict) else {}
+    existente = existente if isinstance(existente, dict) else {}
+    momentos_rel: list[float] | None = None
+    raw_moms = corte.get('momentos')
+    if isinstance(raw_moms, list) and raw_moms and corte.get('inicio') is not None:
+        try:
+            ini_c = float(corte.get('inicio'))
+            fin_c = float(corte.get('fin')) if corte.get('fin') is not None else None
+            dur_c = max(0.0, fin_c - ini_c) if fin_c is not None else None
+            calc_moms: list[float] = []
+            for t_m in raw_moms:
+                try:
+                    t_val = t_m.get('t') if isinstance(t_m, dict) else t_m
+                    rel_m = round(float(t_val) - ini_c, 2)
+                except (TypeError, ValueError):
+                    continue
+                if rel_m >= 0.0 and (dur_c is None or rel_m <= dur_c):
+                    calc_moms.append(rel_m)
+            momentos_rel = sorted(set(calc_moms))
+        except (TypeError, ValueError):
+            momentos_rel = None
+    if momentos_rel is None and isinstance(corte.get('momentos_rel'), list):
+        try:
+            momentos_rel = [round(float(x.get('t') if isinstance(x, dict) else x), 2) for x in corte['momentos_rel']]
+        except (TypeError, ValueError):
+            momentos_rel = None
+    if momentos_rel is None and isinstance(existente.get('momentos_rel'), list):
+        momentos_rel = list(existente['momentos_rel'])
+    return momentos_rel if momentos_rel is not None else []
+
+
 def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict | None = None) -> Path:
     """Escribe metadata.txt y metadata.json en la carpeta del clip con copy y ganchos para Galería/TikTok/Shorts."""
     meta_path = carpeta_clip / 'metadata.txt'
@@ -906,33 +939,7 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
         cta_ov = str(
             corte.get('cta_overlay') or corte.get('cta') or corte.get('cta_cierre') or existente.get('cta_overlay') or ''
         ).strip()
-        momentos_rel: list[float] | None = None
-        raw_moms = corte.get('momentos')
-        if isinstance(raw_moms, list) and raw_moms and corte.get('inicio') is not None:
-            try:
-                ini_c = float(corte.get('inicio'))
-                fin_c = float(corte.get('fin')) if corte.get('fin') is not None else None
-                dur_c = max(0.0, fin_c - ini_c) if fin_c is not None else None
-                calc_moms: list[float] = []
-                for t_m in raw_moms:
-                    try:
-                        rel_m = round(float(t_m) - ini_c, 2)
-                    except (TypeError, ValueError):
-                        continue
-                    if rel_m >= 0.0 and (dur_c is None or rel_m <= dur_c):
-                        calc_moms.append(rel_m)
-                momentos_rel = sorted(set(calc_moms))
-            except (TypeError, ValueError):
-                momentos_rel = None
-        if momentos_rel is None and isinstance(corte.get('momentos_rel'), list):
-            try:
-                momentos_rel = [round(float(x), 2) for x in corte['momentos_rel']]
-            except (TypeError, ValueError):
-                momentos_rel = None
-        if momentos_rel is None and isinstance(existente.get('momentos_rel'), list):
-            momentos_rel = list(existente['momentos_rel'])
-        if momentos_rel is None:
-            momentos_rel = []
+        momentos_rel = _calcular_momentos_rel(corte, existente)
         payload = {
             **existente,
             'titulo': titulo,
@@ -2013,6 +2020,9 @@ def procesar_vod(entry: dict) -> list:
                     _cta_para_video = None
                 _est_ov_chk = render_graficos.obtener_estilo_texto_activo(cfg_ov)
                 _tiene_efecto_ret = bool(_est_ov_chk.get('barra_progreso')) or bool(_est_ov_chk.get('micro_zoom_auto'))
+                _moms_calc = _calcular_momentos_rel(corte_final)
+                if _moms_calc:
+                    corte_final['momentos_rel'] = _moms_calc
                 _mom_clave_rel = None
                 try:
                     _moms = corte_final.get('momentos_rel') or []

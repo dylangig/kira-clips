@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -266,6 +267,22 @@ def cargar_banco_estilo(path: Path | None = None) -> dict:
                                     "likes": int(item.get("likes") or 0),
                                 })
                         data["rendimiento_propio"]["top_titulos"] = limpios_rp[:20]
+                    if isinstance(rp.get("insights"), dict):
+                        ins = rp["insights"]
+                        dur_raw = ins.get("duracion_prom_s")
+                        try:
+                            dur_val = float(dur_raw) if dur_raw is not None else None
+                        except (TypeError, ValueError):
+                            dur_val = None
+                        try:
+                            muestra_val = int(ins.get("muestra") or 0)
+                        except (TypeError, ValueError):
+                            muestra_val = 0
+                        data["rendimiento_propio"]["insights"] = {
+                            "campeon_top": str(ins.get("campeon_top") or "").strip(),
+                            "duracion_prom_s": dur_val,
+                            "muestra": muestra_val,
+                        }
         except Exception:
             pass
     if not data["base"]["ganchos"]:
@@ -277,12 +294,30 @@ def cargar_banco_estilo(path: Path | None = None) -> dict:
     return data
 
 
+_BANCO_ESTILO_LOCK = threading.RLock()
+
+
 def guardar_banco_estilo(data: dict, path: Path | None = None) -> Path:
     ruta = Path(path) if path is not None else BANCO_ESTILO_PATH
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    tmp = ruta.with_name(ruta.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, ruta)
+    contenido = json.dumps(data, indent=2, ensure_ascii=False)
+    with _BANCO_ESTILO_LOCK:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=ruta.name + ".", suffix=".tmp", dir=str(ruta.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(contenido)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, ruta)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
     return ruta
 
 

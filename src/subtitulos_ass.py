@@ -106,7 +106,7 @@ _PALABRAS_NO_CORTAR = frozenset({
     "mi", "tu", "su",
 })
 
-_GLOSARIO_COMPILADO_CACHE: dict[int, list[tuple[re.Pattern[str], str]]] = {}
+_GLOSARIO_COMPILADO_CACHE: dict[tuple[tuple[str, str], ...], list[tuple[re.Pattern[str], str]]] = {}
 
 _PUNTUACION_SUELTA = re.compile(r"^[.,!?;:…\-–—]+$")
 
@@ -189,7 +189,7 @@ def aplicar_glosario_lol(texto: str, glosario: dict[str, str] | None = None) -> 
     mapa = glosario if glosario is not None else GLOSARIO_LOL_DEFAULT
     if not mapa:
         return t
-    cache_key = id(mapa)
+    cache_key = tuple(sorted((str(k), str(v)) for k, v in mapa.items() if k))
     reglas = _GLOSARIO_COMPILADO_CACHE.get(cache_key)
     if reglas is None:
         reglas = [

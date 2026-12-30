@@ -213,12 +213,17 @@ def test_calibrar(tmp_path):
     assert (salida / "calibracion.json").exists()
 
 
-def test_salto_no_genera_dano(tmp_path):
-    # Frame-level: un salto grande no debe generar daño falso.
-    # Construimos frames_info manualmente con un salto y verificamos que
-    # calcular_trayectoria no se rompe y que el pipeline de detección marca salto.
-    # Aquí solo verificamos lógica de detección de salto en analizar() vía integración.
-    pass
+def test_salto_no_genera_dano():
+    fps = 15
+    n = 60
+    frames_info = [
+        {"t": i / fps, "barras": [], "dano": [], "salto": (i == 20), "yo_x": 864 if i < 20 else 1300}
+        for i in range(n)
+    ]
+    yo_series = [864 if i < 20 else 1300 for i in range(n)]
+    traj = calcular_trayectoria(frames_info, yo_series, [], [], fps)
+    assert len(traj) == n
+    assert all(not np.isnan(x) and 0 <= x <= MAX_IZQUIERDA for x in traj)
 
 
 def test_expresion_ffmpeg_basica():

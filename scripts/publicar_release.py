@@ -44,7 +44,7 @@ def actualizar_app_version(tag: str) -> str:
 def obtener_repo() -> str:
     texto = UPDATER_PATH.read_text(encoding="utf-8")
     m = re.search(r'^GITHUB_REPO\s*=\s*"([^"]*)"', texto, flags=re.MULTILINE)
-    return (m.group(1) if m else "dylangig/ClipsLoL").strip("/")
+    return (m.group(1) if m else "dylangig/kira-clips").strip("/")
 
 
 def regenerar_paquete() -> Path:

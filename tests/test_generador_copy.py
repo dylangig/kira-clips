@@ -13,7 +13,8 @@ def test_limpieza_ass_y_markdown():
     assert "}" not in limpio
     assert "\\N" not in limpio
     assert "https://example.com" in limpio
-    assert "example.com" not in limpio or True
+    assert "[" not in limpio
+    assert "](" not in limpio
 
 
 def test_extraer_contexto_limpia_detectado_y_links(tmp_path):

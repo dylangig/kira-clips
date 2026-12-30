@@ -3,6 +3,7 @@ import sys
 import re
 import json
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -671,9 +672,9 @@ def _crop_constante(nombre, default):
 
 
 def _escapar_ruta_ffmpeg_sub(ruta: Path) -> str:
-    s = ruta.resolve().as_posix()
+    s = ruta.resolve().as_posix().replace("\\", "/")
     s = s.replace(":", "\\:")
-    s = s.replace("'", "\\'")
+    s = s.replace("'", "'\\\\\\''")
     return s
 
 

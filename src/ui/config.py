@@ -18,6 +18,7 @@ from ui.tema import (
     BG,
     BORDER,
     CONSOLA_BG,
+    CYAN,
     GOLD,
     GREEN,
     MUTED,
@@ -62,6 +63,7 @@ def construir_vista_config(ctx: dict) -> dict:
     """Construye la vista de Configuración y devuelve controles/callbacks compartidos."""
     page = ctx["page"]
     config = ctx["config"]
+    config_lock = ctx.get("config_lock") or threading.RLock()
     main_mod = ctx.get("main_mod")
     updater = ctx.get("updater")
     cargar_config_fn = ctx["cargar_config"]
@@ -2552,8 +2554,10 @@ def construir_vista_config(ctx: dict) -> dict:
         try:
             nuevo = cargar_config_fn()
             if isinstance(nuevo, dict):
-                config.clear()
-                config.update(nuevo)
+                with config_lock:
+                    config.update(nuevo)
+                    for _k_sobrante in [k for k in list(config.keys()) if k not in nuevo]:
+                        config.pop(_k_sobrante, None)
         except Exception:
             pass
         try:

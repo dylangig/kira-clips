@@ -54,6 +54,13 @@ EXCLUDED_NAMES = {
     "analisis_clips",
     "analytics_cache.json",
     "estadisticas_cache.json",
+    "config.json",
+    "logs",
+    "cache",
+    "Procesados",
+    "whisper.cpp",
+    "process.log",
+    "reacciones_miniatura",
 }
 
 EXCLUDED_SUFFIXES = {
@@ -65,6 +72,9 @@ EXCLUDED_SUFFIXES = {
     ".srt",
     ".bak",
     ".jsonl",
+    ".log",
+    ".db",
+    ".sqlite",
 }
 
 EMPTY_FOLDERS = ("VODs", "Clips_Listos", "Clips_Para_Publicar", "Clips_Publicados", "Eventos_LoL")
@@ -170,12 +180,19 @@ def _es_suffix_excluido(path: Path) -> bool:
 
 
 def _ruta_excluida(rel: Path) -> bool:
-    # Manejo especial para la carpeta logs/: solo se permite historial_ganchos.json.
-    if rel.parts and rel.parts[0].lower() == "logs":
-        return rel.as_posix().lower() != "logs/historial_ganchos.json"
+    # Manejo especial para la carpeta logs/: solo se permite logs/historial_ganchos.json en raiz.
+    if rel.as_posix().lower() == "logs/historial_ganchos.json":
+        return False
     for part in rel.parts:
-        if part in EXCLUDED_NAMES:
+        if part in EXCLUDED_NAMES or part.lower() in {"logs", "config.json"}:
             return True
+    name_low = rel.name.lower()
+    if name_low.endswith(".cortes.json"):
+        return True
+    if name_low.startswith("token_") and name_low.endswith(".json"):
+        return True
+    if name_low == ".env" or name_low.startswith(".env."):
+        return True
     if _es_suffix_excluido(rel):
         return True
     return False
@@ -207,6 +224,13 @@ def _clave_sensible(clave: Any) -> bool:
         "twitch",
         "canal",
         "youtube",
+        "tiktok",
+        "kick",
+        "discord",
+        "webhook",
+        "cookie",
+        "proxy",
+        "auth",
     )
     return any(token in k for token in tokens)
 
@@ -227,7 +251,7 @@ def _valor_privado(valor: str) -> bool:
         return True
     # URLs personales conocidas o cualquier URL si la clave ya es sensible.
     low = s.lower()
-    if "twitch.tv" in low or "youtube.com" in low or "youtu.be" in low:
+    if any(dom in low for dom in ("twitch.tv", "youtube.com", "youtu.be", "kick.com", "tiktok.com", "discord.gg", "discord.com")):
         return True
     return False
 

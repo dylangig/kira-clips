@@ -147,18 +147,22 @@ def detectar_ventanas_energia_audio(
         creationflags=flags,
     )
     valores_rms: list[float] = []
+    restante = b""
     try:
         stdout = proc.stdout
         while stdout is not None:
-            buf = stdout.read(bytes_bloque * 16)
-            if not buf:
+            chunk = stdout.read(bytes_bloque * 16)
+            if not chunk:
                 break
+            buf = restante + chunk
             n_full = (len(buf) // bytes_bloque) * bytes_bloque
-            if n_full <= 0:
-                break
-            arr = np.frombuffer(buf[:n_full], dtype=np.int16)
-            rms_lote = calcular_energia_rms_ventanas(arr, sr=sr, ventana_s=ventana_s)
-            valores_rms.extend(float(x) for x in rms_lote)
+            if n_full > 0:
+                arr = np.frombuffer(buf[:n_full], dtype=np.int16)
+                rms_lote = calcular_energia_rms_ventanas(arr, sr=sr, ventana_s=ventana_s)
+                valores_rms.extend(float(x) for x in rms_lote)
+                restante = buf[n_full:]
+            else:
+                restante = buf
     finally:
         try:
             if proc.stdout is not None:

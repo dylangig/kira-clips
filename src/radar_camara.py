@@ -1008,50 +1008,71 @@ def generar_debug_video(video_path, salida, frames_info, trayectoria, fps, dur):
     frame_bytes = disp_w * disp_h * 3
     i = 0
     n = len(frames_info)
-    while True:
-        data = proc.stdout.read(frame_bytes)
-        if len(data) < frame_bytes:
-            break
-        if i >= n:
-            break
-        frame = np.frombuffer(data, dtype=np.uint8).reshape(disp_h, disp_w, 3)
-        bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
-        fi = frames_info[i]
-        xw = trayectoria[i] if i < len(trayectoria) else 0
-        # Barras.
-        for b in fi["barras"]:
-            bx = int(b["x"] * scale_x)
-            by = int(b["y"] * scale_y)
-            bw = int(b["w"] * scale_x)
-            bh = int(b["h"] * scale_y)
-            color = {"yo": (0, 255, 255), "aliado": (255, 200, 0), "enemigo": (0, 0, 255)}[b["tipo"]]
-            x0 = bx - bw // 2
-            y0 = by - bh // 2
-            cv2.rectangle(bgr, (x0, y0), (x0 + bw, y0 + bh), color, 2)
-        # Ventana visible.
-        wx = int(xw * scale_x)
-        ww = int(ANCHO_VENTANA * scale_x)
-        cv2.rectangle(bgr, (wx, 0), (wx + ww, disp_h), (255, 255, 255), 2)
-        # Daño: destello.
-        if fi["dano"]:
-            for d in fi["dano"]:
-                dx = int(d["x"] * scale_x)
-                dy = int(d["y"] * scale_y)
-                cv2.circle(bgr, (dx, dy), 12, (0, 255, 255), -1)
-        # Texto.
-        estado = "centrado"
-        if fi["salto"]:
-            estado = "salto"
-        elif fi["dano"]:
-            estado = "en la accion"
-        cv2.putText(bgr, f"t={fi['t']:.2f}s  {estado}", (10, 24),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+    try:
+        while True:
+            if proc.stdout is None:
+                break
+            data = proc.stdout.read(frame_bytes)
+            if len(data) < frame_bytes:
+                break
+            if i >= n:
+                break
+            frame = np.frombuffer(data, dtype=np.uint8).reshape(disp_h, disp_w, 3)
+            bgr = cv2.cvtColor(frame, cv2.COLOR_RGB2BGR)
+            fi = frames_info[i]
+            xw = trayectoria[i] if i < len(trayectoria) else 0
+            # Barras.
+            for b in fi["barras"]:
+                bx = int(b["x"] * scale_x)
+                by = int(b["y"] * scale_y)
+                bw = int(b["w"] * scale_x)
+                bh = int(b["h"] * scale_y)
+                color = {"yo": (0, 255, 255), "aliado": (255, 200, 0), "enemigo": (0, 0, 255)}[b["tipo"]]
+                x0 = bx - bw // 2
+                y0 = by - bh // 2
+                cv2.rectangle(bgr, (x0, y0), (x0 + bw, y0 + bh), color, 2)
+            # Ventana visible.
+            wx = int(xw * scale_x)
+            ww = int(ANCHO_VENTANA * scale_x)
+            cv2.rectangle(bgr, (wx, 0), (wx + ww, disp_h), (255, 255, 255), 2)
+            # Daño: destello.
+            if fi["dano"]:
+                for d in fi["dano"]:
+                    dx = int(d["x"] * scale_x)
+                    dy = int(d["y"] * scale_y)
+                    cv2.circle(bgr, (dx, dy), 12, (0, 255, 255), -1)
+            # Texto.
+            estado = "centrado"
+            if fi["salto"]:
+                estado = "salto"
+            elif fi["dano"]:
+                estado = "en la accion"
+            cv2.putText(bgr, f"t={fi['t']:.2f}s  {estado}", (10, 24),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2)
+            if writer is not None:
+                writer.write(bgr)
+            i += 1
+    finally:
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=3)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
         if writer is not None:
-            writer.write(bgr)
-        i += 1
-    proc.wait()
-    if writer is not None:
-        writer.release()
+            writer.release()
 
 
 # ------------------------------------------------------------------ Fase 2: helper de trayectoria para render

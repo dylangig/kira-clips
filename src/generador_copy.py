@@ -139,10 +139,17 @@ def config_copy() -> dict:
     if estilo not in ("mixto", "tryhard", "humor"):
         estilo = "mixto"
     merged["estilo_copy"] = estilo
-    # preservar proveedores si existen
+    # preservar perfil_juego y proveedores si existen
+    if data.get("perfil_juego"):
+        merged["perfil_juego"] = str(data.get("perfil_juego")).strip().lower()
     if isinstance(data.get("proveedores"), dict):
         merged["proveedores"] = data.get("proveedores")
     return merged
+
+
+def _es_perfil_lol(cfg: dict | None) -> bool:
+    pid = str((cfg or {}).get("perfil_juego") or "lol").strip().lower()
+    return pid in ("", "lol", "league", "leagueoflegends", "league_of_legends")
 
 
 def estilo_default() -> str:
@@ -1218,7 +1225,7 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases, historial=
 
 def _armar_hashtags(cfg, campeon, jugada="", incluir_shorts=True, campeon_fuente=None) -> list:
     if campeon and campeon.lower() not in ("mi campeón", "mi campeon"):
-        if not _detectar_campeon_en_texto(campeon):
+        if _es_perfil_lol(cfg) and not _detectar_campeon_en_texto(campeon):
             campeon = ""
     hashtags_base = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
     if not isinstance(hashtags_base, list) or not hashtags_base:
@@ -1580,14 +1587,17 @@ def generar_opciones_copy(contexto, estilo="mixto", config=None, contexto_manual
             contexto_manual = contexto
         contexto = {}
     ctx = contexto if isinstance(contexto, dict) else {}
+    es_lol = _es_perfil_lol(cfg)
     campeon = str(ctx.get("campeon") or ctx.get("champion") or "").strip()
-    if campeon and not _detectar_campeon_en_texto(campeon):
+    if campeon.lower() in ("mi campeón", "mi campeon"):
+        campeon = ""
+    if es_lol and campeon and not _detectar_campeon_en_texto(campeon):
         campeon = ""
     manual = str(contexto_manual or ctx.get("contexto_manual") or "").strip()
-    # detectar campeón en manual si no hay
-    if not campeon:
+    # detectar campeón en manual si no hay (solo en perfil LoL para no descartar agentes de otros juegos)
+    if es_lol and not campeon:
         campeon = _detectar_campeon_en_texto(manual) or ""
-    if not campeon and manual:
+    if es_lol and not campeon and manual:
         # intentar usar manual como campeón si es corto
         if len(manual) <= 30:
             det = _detectar_campeon_en_texto(manual)
@@ -1640,14 +1650,16 @@ def generar_copy_clip(contexto, estilo="mixto", config=None, base_dir=None, hist
         estilo = "mixto"
 
     ctx = contexto if isinstance(contexto, dict) else {}
+    es_lol = _es_perfil_lol(cfg)
     campeon_raw = str(ctx.get("campeon") or ctx.get("champion") or "").strip()
     campeon = campeon_raw if campeon_raw else ""
-    if campeon and campeon.lower() not in ("mi campeón", "mi campeon") and not _detectar_campeon_en_texto(campeon):
-        campeon = _detectar_campeon_en_texto(ctx) or ""
-    if not campeon:
-        campeon = _detectar_campeon_en_texto(ctx) or ""
+    if es_lol:
+        if campeon and campeon.lower() not in ("mi campeón", "mi campeon") and not _detectar_campeon_en_texto(campeon):
+            campeon = _detectar_campeon_en_texto(ctx) or ""
+        if not campeon:
+            campeon = _detectar_campeon_en_texto(ctx) or ""
     # no usar placeholder "mi campeón" en el copy; si no hay campeón, omitirlo
-    if campeon == "mi campeón":
+    if campeon.lower() in ("mi campeón", "mi campeon"):
         campeon = ""
     _manual = obtener_campeon_manual(config=cfg, metadata=ctx)
     if _manual:
