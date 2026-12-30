@@ -3055,6 +3055,7 @@ def main(page: ft.Page) -> None:
     _cargar_registro_gui = _pub_ui["cargar_registro_gui"]
     _abrir_url = _pub_ui["abrir_url"]
     estado_pub = _pub_ui["estado_pub"]
+    _aplicar_cadencia_publicador = _pub_ui["aplicar_cadencia_publicador"]
     globals()["CARGAR_COLA"] = cargar_cola
 
     # ---------------------------------------------------------- Vista 3: Config
@@ -3104,6 +3105,8 @@ def main(page: ft.Page) -> None:
         _cargar_registro_gui,
         _dispatch_ui,
         _abrir_url,
+        config=config,
+        aplicar_cadencia_fn=_aplicar_cadencia_publicador,
     )
 
     # ---------------------------------------------------------- Vista 6: Biblioteca de Estilo

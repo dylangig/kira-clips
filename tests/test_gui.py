@@ -531,3 +531,233 @@ def test_galeria_contadores_overlay_34(tmp_path):
     assert ed["cta_contador"].color == tema.RED
 
 
+def _buscar_controles(raiz, predicado):
+    encontrados = []
+    vistos = set()
+
+    def _rec(obj):
+        if obj is None or id(obj) in vistos:
+            return
+        vistos.add(id(obj))
+        try:
+            if predicado(obj):
+                encontrados.append(obj)
+        except Exception:
+            pass
+        for attr in ("content", "controls", "actions", "title", "subtitle"):
+            val = getattr(obj, attr, None)
+            if isinstance(val, (list, tuple)):
+                for item in val:
+                    _rec(item)
+            elif val is not None:
+                _rec(val)
+
+    _rec(raiz)
+    return encontrados
+
+
+def test_galeria_montaje_contador_desactivado_por_defecto(tmp_path):
+    import json
+    from unittest.mock import MagicMock
+    import flet as ft
+    from ui import galeria
+
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    ctx = {
+        "page": page,
+        "config": {},
+        "log_fn": lambda *a, **k: None,
+        "dispatch_ui_fn": lambda fn: fn(),
+        "TIENE_VIDEO": False,
+        "SIN_VENTANA": 0,
+        "escanear_clips": lambda: [],
+        "clips_dir_fn": lambda: tmp_path / "Clips_Listos",
+        "cola_dir_fn": lambda: tmp_path / "Clips_Para_Publicar",
+        "registro_path_fn": lambda: tmp_path / "publicaciones.json",
+        "abrir_en_explorador": lambda *a, **k: None,
+        "ubicar_binario_edicion": lambda n: n,
+        "obtener_duracion_video_edicion": lambda *a, **k: 20.0,
+        "recortar_video_clip": lambda *a, **k: None,
+        "enviar_clip_a_cola_fn": lambda *a, **k: None,
+        "mtime_fn": lambda *a, **k: 0.0,
+        "leer_json_dict": lambda p, *a, **k: json.loads(Path(p).read_text(encoding="utf-8")) if Path(p).is_file() else {},
+        "leer_titulo_metadata_txt": lambda *a, **k: "",
+        "extraer_campeon_clip_galeria": lambda *a, **k: "Jax",
+        "formatear_clip_legible": lambda *a, **k: (1, "#01", "Clip"),
+    }
+    vista = galeria.construir_vista_galeria(ctx)
+    # Buscar switch tanto en la vista como en el diálogo que se abra al tocar 'Armar montaje'
+    switches = _buscar_controles(
+        vista["vista"],
+        lambda c: isinstance(c, ft.Switch) and getattr(c, "label", "") == "Mostrar contador 1/N",
+    )
+    if not switches:
+        # En galeria.py el switch vive dentro del modal de montaje; validar que la definición sea value=False
+        src = (Path(__file__).resolve().parent.parent / "src" / "ui" / "galeria.py").read_text(encoding="utf-8")
+        assert 'label="Mostrar contador 1/N", value=False' in src
+    else:
+        assert switches[0].value is False
+
+
+def test_estadisticas_plan_ia_firma_y_aplicar_cadencia(tmp_path):
+    from unittest.mock import MagicMock
+    from ui import estadisticas
+
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    dialogos = []
+    page.show_dialog = lambda d: dialogos.append(d)
+
+    # 1) Compatibilidad con firma clásica (5 args)
+    vista_clasica = estadisticas.construir_vista_estadisticas(
+        page,
+        None,
+        lambda **_k: {},
+        lambda fn: fn(),
+        lambda _u: None,
+    )
+    botones_clasico = _buscar_controles(
+        vista_clasica,
+        lambda c: getattr(c, "content", None) == "Plan con IA"
+        or (isinstance(getattr(c, "content", None), object) and getattr(getattr(c, "content", None), "value", None) == "Plan con IA"),
+    )
+    assert botones_clasico or _buscar_controles(
+        vista_clasica,
+        lambda c: str(getattr(c, "value", "")) == "Plan con IA",
+    )
+
+    # 2) Firma extendida con config + aplicar_cadencia_fn + datos que proponen cambio real
+    import json
+    import analytics_csv as ac
+
+    aplicado = []
+
+    def _aplicar(yt, tt, inter):
+        aplicado.append((yt, tt, inter))
+        return {
+            "max_publicaciones_dia": yt if yt is not None else 2,
+            "max_publicaciones_tiktok_dia": tt if tt is not None else 2,
+            "intervalo_horas": inter if inter is not None else 8,
+            "aplicados": ["Intervalo: c/ 8h → c/ 3h"] if inter is not None else [],
+        }
+
+    # Escribir registros en analytics_importado.jsonl que sugieran cambio en volumen (3+/día) e intervalo (<3h -> 3h)
+    logs_dir = tmp_path / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    regs_imp = [
+        {"tipo": ac.TIPO_CLIP, "fuente": "youtube", "clave": "yt:1", "vistas": 2000, "likes": 100,
+         "comentarios": 10, "fecha_publicacion": "2026-12-01", "fecha_hora_publicacion": "2026-12-01T10:00"},
+        {"tipo": ac.TIPO_CLIP, "fuente": "youtube", "clave": "yt:2", "vistas": 2500, "likes": 120,
+         "comentarios": 12, "fecha_publicacion": "2026-12-01", "fecha_hora_publicacion": "2026-12-01T12:00"},
+        {"tipo": ac.TIPO_CLIP, "fuente": "youtube", "clave": "yt:3", "vistas": 2600, "likes": 130,
+         "comentarios": 15, "fecha_publicacion": "2026-12-01", "fecha_hora_publicacion": "2026-12-01T14:00"},
+        {"tipo": ac.TIPO_CLIP, "fuente": "youtube", "clave": "yt:4", "vistas": 400, "likes": 10,
+         "comentarios": 1, "fecha_publicacion": "2026-12-02", "fecha_hora_publicacion": "2026-12-02T15:00"},
+        {"tipo": ac.TIPO_CLIP, "fuente": "youtube", "clave": "yt:5", "vistas": 450, "likes": 12,
+         "comentarios": 2, "fecha_publicacion": "2026-12-03", "fecha_hora_publicacion": "2026-12-03T15:00"},
+    ]
+    (logs_dir / ac.ARCHIVO_IMPORTADO).write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in regs_imp),
+        encoding="utf-8",
+    )
+
+    cfg_pub = {"max_publicaciones_dia": 2, "max_publicaciones_tiktok_dia": 3, "intervalo_horas": 8}
+    vista_ext = estadisticas.construir_vista_estadisticas(
+        page,
+        None,
+        lambda **_k: {},
+        lambda fn: fn(),
+        lambda _u: None,
+        analytics_base_dir=tmp_path,
+        config=cfg_pub,
+        aplicar_cadencia_fn=_aplicar,
+    )
+    # Localizar botón 'Plan con IA' por su tooltip
+    candidatos = _buscar_controles(
+        vista_ext,
+        lambda c: callable(getattr(c, "on_click", None)) and "cadencia ideal" in str(getattr(c, "tooltip", "")).lower(),
+    )
+    assert len(candidatos) == 1
+    candidatos[0].on_click(None)
+    assert len(dialogos) == 1
+    dlg = dialogos[0]
+
+    import flet as ft
+    assert getattr(dlg, "scrollable", False) is True
+    columnas_scroll_interno = _buscar_controles(
+        dlg,
+        lambda c: isinstance(c, ft.Column) and getattr(c, "scroll", None) == ft.ScrollMode.AUTO,
+    )
+    assert len(columnas_scroll_interno) == 0
+
+    textos_dlg = {
+        str(getattr(c, "value", ""))
+        for c in _buscar_controles(dlg, lambda c: isinstance(c, ft.Text))
+    }
+    for esperado in ("YT / día", "TikTok / día", "Intervalo", "Mejor franja", "Qué repetir", "Qué evitar", "Qué dicen tus datos"):
+        assert esperado in textos_dlg, f"Falta '{esperado}' en el diálogo"
+
+    # Verificar que 'Mejor franja' tiene expand=2
+    cont_franja = _buscar_controles(
+        dlg,
+        lambda c: isinstance(c, ft.Container)
+        and getattr(c, "expand", None) == 2
+        and any(getattr(t, "value", "") == "Mejor franja" for t in _buscar_controles(c, lambda x: isinstance(x, ft.Text))),
+    )
+    assert len(cont_franja) == 1
+
+    # Verificar checkboxes selectivos: YT (2->3) e Intervalo (8->3) activos; TikTok (3->3) deshabilitado
+    checkboxes = _buscar_controles(dlg, lambda c: isinstance(c, ft.Checkbox))
+    assert len(checkboxes) == 3
+    por_lbl = {str(c.label): c for c in checkboxes}
+    cb_yt = next(c for lbl, c in por_lbl.items() if lbl.startswith("YouTube:"))
+    cb_tt = next(c for lbl, c in por_lbl.items() if lbl.startswith("TikTok:"))
+    cb_int = next(c for lbl, c in por_lbl.items() if lbl.startswith("Intervalo"))
+    assert cb_yt.disabled is False and cb_yt.value is True
+    assert cb_int.disabled is False and cb_int.value is True
+    assert cb_tt.disabled is True and cb_tt.value is False and "ya está así" in str(cb_tt.label)
+
+    btn_aplicar = _buscar_controles(
+        dlg,
+        lambda c: callable(getattr(c, "on_click", None)) and "cambios tildados" in str(getattr(c, "tooltip", "")).lower(),
+    )
+    assert len(btn_aplicar) == 1
+    assert btn_aplicar[0].content == "Aplicar 2 cambios"
+
+    # Destildar YT y verificar que solo se aplica el intervalo (yt=None, tt=None, inter=3)
+    cb_yt.value = False
+    cb_yt.on_change(None)
+    assert btn_aplicar[0].content == "Aplicar 1 cambio"
+    btn_aplicar[0].on_click(None)
+    assert aplicado == [(None, None, 3)]
+
+
+def test_publicador_tiempo_hasta_reinicio_cupo():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import publicador
+
+    tz_la = ZoneInfo("America/Los_Angeles")
+    # Mediodía exacto PT -> faltan 12h 00m 00s
+    r1 = publicador.tiempo_hasta_reinicio_cupo(datetime(2026, 12, 30, 12, 0, 0, tzinfo=tz_la))
+    assert r1["segundos"] == 12 * 3600
+    assert r1["texto_hms"] == "12h 00m 00s"
+    assert r1["fecha_la"] == "2026-12-30"
+
+    # Últimos minutos antes de medianoche PT -> 5m 45s
+    r2 = publicador.tiempo_hasta_reinicio_cupo(datetime(2026, 12, 30, 23, 54, 15, tzinfo=tz_la))
+    assert r2["segundos"] == 345
+    assert r2["texto_hms"] == "5m 45s"
+    assert r2["texto"] == "5m 45s"
+
+    # Medianoche exacta PT -> 24h 00m 00s para el día siguiente
+    r3 = publicador.tiempo_hasta_reinicio_cupo(datetime(2026, 12, 31, 0, 0, 0, tzinfo=tz_la))
+    assert r3["segundos"] == 24 * 3600
+    assert r3["texto_hms"] == "24h 00m 00s"
+    assert r3["fecha_la"] == "2026-12-31"
+
+
+

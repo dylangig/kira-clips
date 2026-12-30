@@ -1,3 +1,4 @@
+import inspect
 import json
 import pytest
 import subprocess
@@ -169,3 +170,8 @@ def test_compilador_montaje_ffmpeg_real_con_contador_png(tmp_path):
     )
     assert "codec_name=aac" in r_aud.stdout
     assert "sample_rate=48000" in r_aud.stdout
+
+
+def test_compilar_montaje_contador_desactivado_por_defecto():
+    default = inspect.signature(compilador.compilar_montaje).parameters["mostrar_contador"].default
+    assert default is False

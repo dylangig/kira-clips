@@ -491,14 +491,14 @@ def compilar_montaje(
     nombre_montaje: str | None = None,
     gancho_texto: str | None = None,
     cta_texto: str | None = None,
-    mostrar_contador: bool = True,
+    mostrar_contador: bool = False,
     aplicar_overlays: bool = True,
     config: dict | None = None,
     clips_dir: Path | str | None = None,
     vod_nombre: str | None = None,
     victima_filtro: str | None = None,
 ) -> Path:
-    """Compila segmentos ordenados en un montaje 1080x1920 con contador PNG 1/N y gancho/CTA único.
+    """Compila segmentos ordenados en un montaje 1080x1920 con contador PNG 1/N opcional y gancho/CTA único.
 
     Devuelve la carpeta destino del montaje (con ``video.mp4`` y ``metadata.json``).
     """

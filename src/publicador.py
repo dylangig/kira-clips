@@ -150,6 +150,38 @@ def _fecha_hoy() -> str:
     return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
 
 
+def tiempo_hasta_reinicio_cupo(ahora: datetime | None = None) -> dict:
+    """Calcula cuánto falta para el próximo reinicio diario de cupo (00:00 America/Los_Angeles)."""
+    tz_la = ZoneInfo("America/Los_Angeles")
+    if ahora is None:
+        now_la = datetime.now(tz_la)
+    elif ahora.tzinfo is None:
+        now_la = ahora.replace(tzinfo=tz_la)
+    else:
+        now_la = ahora.astimezone(tz_la)
+
+    prox_dia = now_la.date() + timedelta(days=1)
+    reset_la = datetime(prox_dia.year, prox_dia.month, prox_dia.day, 0, 0, 0, tzinfo=tz_la)
+    segundos = max(0, int((reset_la - now_la).total_seconds()))
+    horas = segundos // 3600
+    minutos = (segundos % 3600) // 60
+    segs = segundos % 60
+    reset_local = reset_la.astimezone()
+    texto_corto = f"{horas}h {minutos:02d}m" if horas > 0 else f"{minutos}m {segs:02d}s"
+    texto_hms = f"{horas}h {minutos:02d}m {segs:02d}s" if horas > 0 else f"{minutos}m {segs:02d}s"
+    return {
+        "segundos": segundos,
+        "horas": horas,
+        "minutos": minutos,
+        "segs": segs,
+        "texto": texto_corto,
+        "texto_hms": texto_hms,
+        "hora_local": reset_local.strftime("%H:%M"),
+        "reset_dt": reset_local,
+        "fecha_la": now_la.date().isoformat(),
+    }
+
+
 _fecha_yt_hoy = _fecha_hoy
 _youtube_hoy_fecha = _fecha_hoy
 
@@ -1554,6 +1586,7 @@ def obtener_estadisticas_youtube(publicaciones, youtube=None) -> dict:
                     "id": vid,
                     "titulo": sn.get("title", ""),
                     "fecha": str(sn.get("publishedAt", ""))[:10],
+                    "published_at": str(sn.get("publishedAt", "")),
                     "vistas": int(st.get("viewCount", 0) or 0),
                     "likes": int(st.get("likeCount", 0) or 0),
                     "comentarios": int(st.get("commentCount", 0) or 0),

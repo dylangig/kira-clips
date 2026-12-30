@@ -3515,7 +3515,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         hint_text="ej. ¿Seguís bancando a este champ?",
         expand=True,
     )
-    comp_contador_sw = ft.Switch(label="Mostrar contador 1/N", value=True, active_color=GOLD)
+    comp_contador_sw = ft.Switch(label="Mostrar contador 1/N", value=False, active_color=GOLD)
     comp_victimas_chips = ft.Row(wrap=True, spacing=6, run_spacing=6)
     comp_lista_col = ft.Column([], spacing=6, tight=True)
     comp_estado_lbl = ft.Text("", size=11.5, color=MUTED)

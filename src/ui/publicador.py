@@ -2459,6 +2459,63 @@ def construir_vista_publicador(ctx: dict) -> dict:
             pass
         page.update()
 
+    def aplicar_cadencia_publicador(
+        clips_yt: int | None = None,
+        clips_tt: int | None = None,
+        intervalo_h: int | None = None,
+    ) -> dict:
+        act_yt = int(config.get("max_publicaciones_dia", 2))
+        act_tt = int(config.get("max_publicaciones_tiktok_dia", act_yt))
+        act_int = int(config.get("intervalo_horas", 4))
+        aplicados: list[str] = []
+
+        if clips_yt is not None:
+            yt = max(1, min(10, int(clips_yt)))
+            pub_max_yt_dia.value = str(yt)
+            config["max_publicaciones_dia"] = yt
+            if yt != act_yt:
+                aplicados.append(f"YT: {act_yt} → {yt}/día")
+        if clips_tt is not None:
+            tt = max(1, min(10, int(clips_tt)))
+            pub_max_tt_dia.value = str(tt)
+            config["max_publicaciones_tiktok_dia"] = tt
+            if tt != act_tt:
+                aplicados.append(f"TikTok: {act_tt} → {tt}/día")
+        if intervalo_h is not None:
+            inter = max(1, min(24, int(intervalo_h)))
+            pub_intervalo.value = str(inter)
+            config["intervalo_horas"] = inter
+            if inter != act_int:
+                aplicados.append(f"Intervalo: c/ {act_int}h → c/ {inter}h")
+
+        final_yt = int(config.get("max_publicaciones_dia", act_yt))
+        final_tt = int(config.get("max_publicaciones_tiktok_dia", final_yt))
+        final_int = int(config.get("intervalo_horas", act_int))
+
+        if clips_yt is not None or clips_tt is not None or intervalo_h is not None:
+            guardar_config(config)
+            detalle = " · ".join(aplicados) if aplicados else f"YT {final_yt}/día · TikTok {final_tt}/día · cada {final_int}h"
+            log(f"Cadencia aplicada desde Estadísticas: {detalle}")
+            try:
+                mostrar_toast(f"Cadencia aplicada: {detalle}", page=page)
+            except Exception:
+                pass
+            try:
+                cargar_cola()
+                refrescar_estado_plataformas()
+            except Exception:
+                pass
+            try:
+                page.update()
+            except Exception:
+                pass
+        return {
+            "max_publicaciones_dia": final_yt,
+            "max_publicaciones_tiktok_dia": final_tt,
+            "intervalo_horas": final_int,
+            "aplicados": aplicados,
+        }
+
     def lanzar_publicador() -> None:
         try:
             guardar_texto_cola(silencioso=True)
@@ -3186,6 +3243,61 @@ def construir_vista_publicador(ctx: dict) -> dict:
         return yt_ok, tt_ok, prog, hoy_yt, max_yt, hoy_tt, max_tt, proxima, proxima_clip
 
     pub_status_host = ft.Row(spacing=10, run_spacing=8, wrap=True)
+    txt_timer_cupo = ft.Text("--", size=12.5, weight=ft.FontWeight.BOLD, color=MUTED)
+    ico_timer_cupo = ft.Icon(ft.Icons.HOURGLASS_BOTTOM, size=14, color=MUTED)
+    row_timer_cupo = ft.Container(
+        tooltip="Tiempo restante para el reinicio del cupo diario (00:00 PT)",
+        content=ft.Row(
+            [
+                ico_timer_cupo,
+                ft.Text("Reinicio cupo:", size=11.5, color=MUTED),
+                txt_timer_cupo,
+            ],
+            spacing=4,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+    _timer_cupo_estado = {"tope": False, "max_yt": 2, "max_tt": 2, "fecha_la": None, "iniciado": False}
+
+    def _actualizar_timer_cupo(solo_texto: bool = False) -> bool:
+        """Actualiza el countdown de reinicio diario de cupo. Devuelve True si cambió el día PT."""
+        info = None
+        if publicador is not None and hasattr(publicador, "tiempo_hasta_reinicio_cupo"):
+            try:
+                info = publicador.tiempo_hasta_reinicio_cupo()
+            except Exception:
+                info = None
+        if not isinstance(info, dict):
+            txt_timer_cupo.value = "--"
+            return False
+        tope = bool(_timer_cupo_estado.get("tope"))
+        color_t = AMBER if tope else TEXT
+        txt_timer_cupo.value = info.get("texto_hms", "--")
+        txt_timer_cupo.color = color_t
+        ico_timer_cupo.color = AMBER if tope else MUTED
+        hora_loc = info.get("hora_local", "--:--")
+        m_yt = _timer_cupo_estado.get("max_yt", 2)
+        m_tt = _timer_cupo_estado.get("max_tt", 2)
+        if tope:
+            row_timer_cupo.tooltip = (
+                f"Cupo diario alcanzado · Se reinicia a las {hora_loc} (hora local · 00:00 PT) "
+                f"para volver a subir (YT: {m_yt}/día · TikTok: {m_tt}/día)"
+            )
+        else:
+            row_timer_cupo.tooltip = (
+                f"El cupo diario (YT: {m_yt}/día · TikTok: {m_tt}/día) se reinicia a las {hora_loc} "
+                f"(hora local · 00:00 PT)"
+            )
+        nueva_fecha = info.get("fecha_la")
+        anterior = _timer_cupo_estado.get("fecha_la")
+        _timer_cupo_estado["fecha_la"] = nueva_fecha
+        if solo_texto:
+            try:
+                txt_timer_cupo.update()
+            except Exception:
+                pass
+        return bool(anterior and nueva_fecha and nueva_fecha != anterior)
 
     def refrescar_estado_plataformas() -> None:
         yt_ok, tt_ok, prog, hoy_yt, max_yt, hoy_tt, max_tt, proxima, proxima_clip = _estado_plataformas()
@@ -3193,6 +3305,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
         cupo_tt_txt = f"{hoy_tt}/{max_tt}" if max_tt > 0 else f"{hoy_tt}/∞"
         yt_tope_alcanzado = max_yt > 0 and hoy_yt >= max_yt
         tt_tope_alcanzado = max_tt > 0 and hoy_tt >= max_tt
+        _timer_cupo_estado["tope"] = yt_tope_alcanzado or tt_tope_alcanzado
+        _timer_cupo_estado["max_yt"] = max_yt
+        _timer_cupo_estado["max_tt"] = max_tt
+        _actualizar_timer_cupo(solo_texto=False)
 
         def _card(nombre, icono, ok, on_click_fn):
             acento = GREEN if ok else GOLD
@@ -3287,6 +3403,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         tight=True,
                     ),
                     ft.Container(width=1, height=16, bgcolor=BORDER),
+                    row_timer_cupo,
+                    ft.Container(width=1, height=16, bgcolor=BORDER),
                     ft.Row(
                         [
                             ft.Text("Próxima salida:", size=11.5, color=MUTED),
@@ -3322,6 +3440,31 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
     try:
         refrescar_estado_plataformas()
+    except Exception:
+        pass
+
+    def _iniciar_timer_cupo() -> None:
+        if _timer_cupo_estado.get("iniciado"):
+            return
+        _timer_cupo_estado["iniciado"] = True
+
+        def _tick() -> None:
+            while True:
+                time.sleep(1.0)
+                try:
+                    def _ui_tick() -> None:
+                        cambio_dia = _actualizar_timer_cupo(solo_texto=True)
+                        if cambio_dia:
+                            refrescar_estado_plataformas()
+                            page.update()
+                    _dispatch_ui(_ui_tick)
+                except Exception:
+                    break
+
+        threading.Thread(target=_tick, daemon=True).start()
+
+    try:
+        _iniciar_timer_cupo()
     except Exception:
         pass
 
@@ -3373,6 +3516,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
         "estado_badge": _estado_badge,
         "lista_cola": lista_cola,
         "pub_plataformas": pub_plataformas,
+        "aplicar_cadencia_publicador": aplicar_cadencia_publicador,
     }
 
 

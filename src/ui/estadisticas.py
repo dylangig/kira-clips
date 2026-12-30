@@ -17,6 +17,8 @@ except Exception:
     _analytics = None
 
 from ui.tema import (
+    ACCENT_SOFT,
+    AMBER,
     BORDER,
     CYAN,
     GOLD,
@@ -42,6 +44,8 @@ def construir_vista_estadisticas(
     dispatch_ui_fn,
     abrir_url_fn,
     analytics_base_dir=None,
+    config=None,
+    aplicar_cadencia_fn=None,
 ) -> ft.Column:
     """Construye y devuelve la vista de Estadísticas."""
     est_valores = {
@@ -495,8 +499,12 @@ def construir_vista_estadisticas(
         if _analytics is None:
             ana_insights.controls.append(ft.Text("Módulo de análisis no disponible.", size=12, color=RED))
         else:
+            videos_yt = list((estado_cache.get("data") or {}).get("videos") or []) or None
             try:
-                ins = _analytics.generar_insights_analytics(base_dir=analytics_base_dir)
+                ins = _analytics.generar_insights_analytics(
+                    base_dir=analytics_base_dir,
+                    videos_youtube=videos_yt,
+                )
             except Exception as ex:
                 ins = {"hay_datos": False, "recomendaciones": [f"No se pudieron calcular recomendaciones: {ex}"]}
             r = ins.get("resumen") or {}
@@ -513,6 +521,16 @@ def construir_vista_estadisticas(
                 ("Ritmo diario", "por_frecuencia"), ("Campeón", "por_campeon"),
             ):
                 grupos = ins.get(clave) or []
+                if grupos:
+                    ana_insights.controls.append(
+                        ft.Text(
+                            f"{titulo}: " + " · ".join(f"{g['grupo']} {_num(g['prom_vistas'])} (n={g['n']})" for g in grupos[:6]),
+                            size=11.5, color=MUTED,
+                        )
+                    )
+            cad = ins.get("cadencia") or {}
+            for titulo, clave in (("Espaciado", "por_espaciado"), ("Franja horaria", "por_franja")):
+                grupos = cad.get(clave) or []
                 if grupos:
                     ana_insights.controls.append(
                         ft.Text(
@@ -695,6 +713,473 @@ def construir_vista_estadisticas(
         on_click=_abrir_modal_importar,
     )
 
+    # ------------------------------------------------------------------ Plan de publicación (IA + local)
+    plan_state: dict = {"plan": None, "insights": None, "cargando": False}
+    plan_header = ft.Column(spacing=8, tight=True)
+    plan_body = ft.Column(spacing=10, tight=True)
+    plan_estado_lbl = ft.Text("", size=11.5, color=MUTED)
+    btn_plan_analizar_ref: dict = {"btn": None}
+    btn_plan_aplicar_ref: dict = {"btn": None}
+    plan_checks_ref: dict = {"yt": None, "tt": None, "int": None, "propuestas": {}}
+
+    def _chip_plan(
+        etiqueta: str,
+        valor: str,
+        acento: str,
+        *,
+        expand: int = 1,
+        size_valor: int = 14,
+        tooltip: str | None = None,
+    ) -> ft.Container:
+        return ft.Container(
+            expand=expand,
+            tooltip=tooltip,
+            bgcolor=SURFACE_ALT,
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.35, acento)),
+            border_radius=10,
+            padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+            content=ft.Column(
+                [
+                    ft.Text(etiqueta, size=10.5, color=MUTED),
+                    ft.Text(
+                        valor,
+                        size=size_valor,
+                        weight=ft.FontWeight.BOLD,
+                        color=acento,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
+                    ),
+                ],
+                spacing=2,
+                tight=True,
+            ),
+        )
+
+    def _actualizar_boton_aplicar(update: bool = True) -> None:
+        btn_ap = btn_plan_aplicar_ref.get("btn")
+        if btn_ap is None:
+            return
+        cargando = bool(plan_state.get("cargando"))
+        if aplicar_cadencia_fn is None or not plan_state.get("plan"):
+            btn_ap.content = "Aplicar al Publicador"
+            btn_ap.disabled = True
+        else:
+            checks = [plan_checks_ref.get(k) for k in ("yt", "tt", "int")]
+            habilitados = [c for c in checks if c is not None and not getattr(c, "disabled", False)]
+            marcados = [c for c in habilitados if bool(getattr(c, "value", False))]
+            n_disp = len(habilitados)
+            n_sel = len(marcados)
+            if n_disp == 0:
+                btn_ap.content = "Sin cambios pendientes"
+                btn_ap.disabled = True
+            elif n_sel == 0:
+                btn_ap.content = "Elegí al menos 1 cambio"
+                btn_ap.disabled = True
+            elif n_sel == 1:
+                btn_ap.content = "Aplicar 1 cambio"
+                btn_ap.disabled = cargando
+            else:
+                btn_ap.content = f"Aplicar {n_sel} cambios"
+                btn_ap.disabled = cargando
+        if update:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    def _card_lista_plan(titulo: str, items: list[str], color_acento: str) -> ft.Container:
+        return ft.Container(
+            expand=True,
+            bgcolor=SURFACE_ALT,
+            border=ft.Border.all(1, ft.Colors.with_opacity(0.28, color_acento)),
+            border_radius=10,
+            padding=10,
+            content=ft.Column(
+                [
+                    ft.Text(titulo, size=12, weight=ft.FontWeight.BOLD, color=color_acento),
+                    *[ft.Text(f"• {acc}", size=11.5, color=TEXT) for acc in items],
+                ],
+                spacing=5,
+                tight=True,
+            ),
+        )
+
+    def _pintar_modal_plan(update: bool = True) -> None:
+        plan_header.controls.clear()
+        plan_body.controls.clear()
+        plan_checks_ref["yt"] = None
+        plan_checks_ref["tt"] = None
+        plan_checks_ref["int"] = None
+        plan_checks_ref["propuestas"] = {}
+        plan = plan_state.get("plan")
+        ins = plan_state.get("insights") or {}
+        if not plan:
+            plan_body.controls.append(ft.Text("No se pudo calcular el plan.", size=12, color=RED))
+        else:
+            es_ia = plan.get("origen") == "ia"
+            color_badge = ACCENT_SOFT if es_ia else MUTED
+            txt_badge = "Análisis IA" if es_ia else "Cálculo local"
+            modelo_txt = f" · {plan['modelo']}" if es_ia and plan.get("modelo") else ""
+            franja_txt = str(plan.get("franja_recomendada") or "--")
+            plan_header.controls.append(
+                ft.Row(
+                    [
+                        ft.Container(
+                            bgcolor=ft.Colors.with_opacity(0.14, color_badge),
+                            border=ft.Border.all(1, ft.Colors.with_opacity(0.4, color_badge)),
+                            border_radius=12,
+                            padding=ft.Padding.symmetric(horizontal=10, vertical=3),
+                            content=ft.Text(f"{txt_badge}{modelo_txt}", size=11, weight=ft.FontWeight.W_600, color=color_badge),
+                        ),
+                        ft.Text(f"{plan.get('n_clips', 0)} clips analizados", size=11.5, color=MUTED),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+            )
+            plan_header.controls.append(
+                ft.Row(
+                    [
+                        _chip_plan("YT / día", f"{plan.get('clips_dia_yt', 2)}", ACCENT_SOFT, expand=1),
+                        _chip_plan("TikTok / día", f"{plan.get('clips_dia_tt', 2)}", CYAN, expand=1),
+                        _chip_plan("Intervalo", f"c/ {plan.get('intervalo_horas', 4)}h", GREEN, expand=1),
+                        _chip_plan(
+                            "Mejor franja",
+                            franja_txt,
+                            AMBER,
+                            expand=2,
+                            size_valor=13,
+                            tooltip=franja_txt,
+                        ),
+                    ],
+                    spacing=8,
+                )
+            )
+            if plan.get("diagnostico"):
+                plan_body.controls.append(
+                    ft.Container(
+                        bgcolor=SURFACE_ALT,
+                        border=ft.Border.all(1, BORDER),
+                        border_radius=10,
+                        padding=10,
+                        content=ft.Text(str(plan["diagnostico"]), size=12, color=TEXT),
+                    )
+                )
+            if plan.get("aviso_muestra"):
+                plan_body.controls.append(
+                    ft.Text(f"⚠ {plan['aviso_muestra']}", size=11.5, color=AMBER)
+                )
+
+            # Resumen legible ("Qué dicen tus datos")
+            frases_cad: list[tuple[str, str]] = []
+            if _analytics is not None and hasattr(_analytics, "resumir_cadencia_legible"):
+                try:
+                    frases_cad = _analytics.resumir_cadencia_legible(ins)
+                except Exception:
+                    frases_cad = []
+            if frases_cad:
+                plan_body.controls.append(
+                    ft.Container(
+                        bgcolor=SURFACE_ALT,
+                        border=ft.Border.all(1, BORDER),
+                        border_radius=10,
+                        padding=10,
+                        content=ft.Column(
+                            [
+                                ft.Text("Qué dicen tus datos", size=12, weight=ft.FontWeight.BOLD, color=TEXT),
+                                *[
+                                    ft.Row(
+                                        [
+                                            ft.Text(f"{titulo}:", size=11.5, weight=ft.FontWeight.BOLD, color=ACCENT_SOFT, width=128),
+                                            ft.Text(frase, size=11.5, color=TEXT, expand=True),
+                                        ],
+                                        spacing=6,
+                                        vertical_alignment=ft.CrossAxisAlignment.START,
+                                    )
+                                    for titulo, frase in frases_cad
+                                ],
+                            ],
+                            spacing=5,
+                            tight=True,
+                        ),
+                    )
+                )
+
+            # Qué repetir y Qué evitar lado a lado
+            repetir = plan.get("acciones_repetir") or []
+            evitar = plan.get("acciones_evitar") or []
+            tarjetas_acc = []
+            if repetir:
+                tarjetas_acc.append(_card_lista_plan("Qué repetir", list(repetir), GREEN))
+            if evitar:
+                tarjetas_acc.append(_card_lista_plan("Qué evitar", list(evitar), RED))
+            if tarjetas_acc:
+                plan_body.controls.append(
+                    ft.Row(
+                        tarjetas_acc,
+                        spacing=10,
+                        vertical_alignment=ft.CrossAxisAlignment.START,
+                    )
+                )
+
+            # Preview de cambios y aprobación selectiva para el Publicador
+            if aplicar_cadencia_fn is not None:
+                cfg_actual = config if isinstance(config, dict) else {}
+                try:
+                    act_yt = int(cfg_actual.get("max_publicaciones_dia", 2))
+                except (TypeError, ValueError):
+                    act_yt = 2
+                try:
+                    act_tt = int(cfg_actual.get("max_publicaciones_tiktok_dia", act_yt))
+                except (TypeError, ValueError):
+                    act_tt = act_yt
+                try:
+                    act_int = int(cfg_actual.get("intervalo_horas", 4))
+                except (TypeError, ValueError):
+                    act_int = 4
+
+                prop_yt = int(plan.get("clips_dia_yt", act_yt))
+                prop_tt = int(plan.get("clips_dia_tt", act_tt))
+                prop_int = int(plan.get("intervalo_horas", act_int))
+                plan_checks_ref["propuestas"] = {"yt": prop_yt, "tt": prop_tt, "int": prop_int}
+
+                def _crear_check_cambio(clave: str, nombre: str, act_txt: str, prop_txt: str, cambia: bool) -> ft.Checkbox:
+                    if cambia:
+                        lbl = f"{nombre}: {act_txt} → {prop_txt}"
+                        cb = ft.Checkbox(
+                            label=lbl,
+                            value=True,
+                            disabled=False,
+                            fill_color=GOLD,
+                            label_style=ft.TextStyle(size=11.5, color=TEXT, weight=ft.FontWeight.W_500),
+                            on_change=lambda _e: _actualizar_boton_aplicar(True),
+                        )
+                    else:
+                        lbl = f"{nombre}: {act_txt} (ya está así)"
+                        cb = ft.Checkbox(
+                            label=lbl,
+                            value=False,
+                            disabled=True,
+                            fill_color=BORDER,
+                            label_style=ft.TextStyle(size=11.5, color=MUTED),
+                        )
+                    plan_checks_ref[clave] = cb
+                    return cb
+
+                cb_yt = _crear_check_cambio("yt", "YouTube", f"{act_yt}/día", f"{prop_yt}/día", prop_yt != act_yt)
+                cb_tt = _crear_check_cambio("tt", "TikTok", f"{act_tt}/día", f"{prop_tt}/día", prop_tt != act_tt)
+                cb_int = _crear_check_cambio("int", "Intervalo entre clips", f"cada {act_int}h", f"cada {prop_int}h", prop_int != act_int)
+
+                plan_body.controls.append(
+                    ft.Container(
+                        bgcolor=SURFACE_ALT,
+                        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, GOLD)),
+                        border_radius=10,
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                        content=ft.Column(
+                            [
+                                ft.Text("Cambios para el Publicador", size=12, weight=ft.FontWeight.BOLD, color=ACCENT_SOFT),
+                                ft.Row(
+                                    [cb_yt, cb_tt, cb_int],
+                                    spacing=12,
+                                    run_spacing=2,
+                                    wrap=True,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
+                            ],
+                            spacing=4,
+                            tight=True,
+                        ),
+                    )
+                )
+
+        _actualizar_boton_aplicar(update=False)
+        if update:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    def _aplicar_plan_al_publicador(e=None) -> None:
+        plan = plan_state.get("plan")
+        if aplicar_cadencia_fn is None or not plan:
+            return
+        prop = plan_checks_ref.get("propuestas") or {}
+        cb_yt = plan_checks_ref.get("yt")
+        cb_tt = plan_checks_ref.get("tt")
+        cb_int = plan_checks_ref.get("int")
+
+        yt_val = int(prop.get("yt", plan.get("clips_dia_yt", 2))) if (cb_yt is not None and not cb_yt.disabled and cb_yt.value) else None
+        tt_val = int(prop.get("tt", plan.get("clips_dia_tt", 2))) if (cb_tt is not None and not cb_tt.disabled and cb_tt.value) else None
+        int_val = int(prop.get("int", plan.get("intervalo_horas", 4))) if (cb_int is not None and not cb_int.disabled and cb_int.value) else None
+
+        if yt_val is None and tt_val is None and int_val is None:
+            plan_estado_lbl.value = "Elegí al menos 1 cambio para aplicar."
+            plan_estado_lbl.color = AMBER
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+
+        try:
+            res = aplicar_cadencia_fn(yt_val, tt_val, int_val)
+            aplicados = list(res.get("aplicados") or []) if isinstance(res, dict) else []
+            if aplicados:
+                plan_estado_lbl.value = "Aplicado en Publicador ✓ · " + " · ".join(aplicados)
+            elif isinstance(res, dict):
+                partes = []
+                if yt_val is not None:
+                    partes.append(f"YT {res.get('max_publicaciones_dia', yt_val)}/d")
+                if tt_val is not None:
+                    partes.append(f"TT {res.get('max_publicaciones_tiktok_dia', tt_val)}/d")
+                if int_val is not None:
+                    partes.append(f"c/ {res.get('intervalo_horas', int_val)}h")
+                plan_estado_lbl.value = "Aplicado en Publicador ✓" + (" · " + " · ".join(partes) if partes else "")
+            else:
+                plan_estado_lbl.value = "Cadencia aplicada al Publicador ✓"
+            plan_estado_lbl.color = GREEN
+            _pintar_modal_plan(update=False)
+        except Exception as ex:
+            plan_estado_lbl.value = f"No se pudo aplicar la cadencia: {ex}"
+            plan_estado_lbl.color = RED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _lanzar_analisis_plan_ia(e=None) -> None:
+        if _analytics is None or plan_state.get("cargando"):
+            return
+        ins_actual = plan_state.get("insights")
+        plan_state["cargando"] = True
+        btn_an = btn_plan_analizar_ref.get("btn")
+        if btn_an is not None:
+            btn_an.disabled = True
+        btn_ap = btn_plan_aplicar_ref.get("btn")
+        if btn_ap is not None:
+            btn_ap.disabled = True
+        plan_estado_lbl.value = "Consultando IA con el resumen de tus métricas..."
+        plan_estado_lbl.color = AMBER
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_plan() -> None:
+            nuevo_plan = None
+            err = ""
+            try:
+                nuevo_plan = _analytics.generar_plan_estrategia_ia(
+                    insights=ins_actual,
+                    config_publicador=config,
+                    base_dir=analytics_base_dir,
+                )
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui_plan_fin() -> None:
+                plan_state["cargando"] = False
+                if btn_an is not None:
+                    btn_an.disabled = False
+                if err:
+                    plan_estado_lbl.value = f"No se pudo consultar la IA: {err}"
+                    plan_estado_lbl.color = RED
+                elif isinstance(nuevo_plan, dict):
+                    plan_state["plan"] = nuevo_plan
+                    if nuevo_plan.get("origen") == "ia":
+                        plan_estado_lbl.value = "Plan actualizado con IA ✓"
+                        plan_estado_lbl.color = GREEN
+                    else:
+                        plan_estado_lbl.value = nuevo_plan.get("nota_ia") or "Plan local listo."
+                        plan_estado_lbl.color = AMBER
+                _pintar_modal_plan(update=True)
+
+            dispatch_ui_fn(_ui_plan_fin)
+
+        threading.Thread(target=_worker_plan, daemon=True).start()
+
+    def _abrir_modal_plan_ia(e=None) -> None:
+        if _analytics is None:
+            est_estado.value = "Módulo analytics_csv no disponible."
+            est_estado.color = RED
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        videos_yt = list((estado_cache.get("data") or {}).get("videos") or []) or None
+        try:
+            ins = _analytics.generar_insights_analytics(
+                base_dir=analytics_base_dir,
+                videos_youtube=videos_yt,
+            )
+        except Exception as ex:
+            ins = {
+                "hay_datos": False,
+                "n_clips": 0,
+                "cadencia": {"habito": {"muestra_nivel": "sin_datos"}},
+                "recomendaciones": [str(ex)],
+            }
+        plan_state["insights"] = ins
+        prev = plan_state.get("plan")
+        if not (isinstance(prev, dict) and prev.get("origen") == "ia" and int(prev.get("n_clips") or 0) == int(ins.get("n_clips") or 0)):
+            plan_state["plan"] = _analytics._plan_estrategia_local(ins, config)
+        plan_estado_lbl.value = ""
+        plan_estado_lbl.color = MUTED
+
+        btn_an = boton(
+            "Analizar con IA",
+            icono=ft.Icons.AUTO_AWESOME,
+            primario=True,
+            disabled=bool(plan_state.get("cargando")),
+            on_click=_lanzar_analisis_plan_ia,
+        )
+        btn_ap = boton(
+            "Aplicar al Publicador",
+            icono=ft.Icons.SCHEDULE_SEND,
+            disabled=(aplicar_cadencia_fn is None or not plan_state.get("plan")),
+            tooltip="Aplica los cambios tildados en la configuración del Publicador",
+            on_click=_aplicar_plan_al_publicador,
+        )
+        btn_plan_analizar_ref["btn"] = btn_an
+        btn_plan_aplicar_ref["btn"] = btn_ap
+        _pintar_modal_plan(update=False)
+
+        dlg_plan = ft.AlertDialog(
+            modal=False,
+            scrollable=True,
+            bgcolor=SURFACE,
+            shape=ft.RoundedRectangleBorder(radius=14),
+            title=titulo_seccion("Plan de publicación (IA)", ft.Icons.AUTO_GRAPH),
+            content=ft.Container(
+                width=740,
+                content=ft.Column(
+                    [
+                        plan_header,
+                        ft.Divider(height=1, color=BORDER),
+                        plan_body,
+                        plan_estado_lbl,
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ),
+            actions=[
+                btn_ap,
+                btn_an,
+                ft.TextButton("Cerrar", on_click=lambda _ev: cerrar_dialogo(dlg_plan, page)),
+            ],
+        )
+        abrir_dialogo(dlg_plan, page)
+
+    btn_plan_ia = boton(
+        "Plan con IA",
+        icono=ft.Icons.AUTO_GRAPH,
+        tooltip="Calcula cadencia ideal (clips/día, intervalo y horarios) con tus métricas e IA",
+        on_click=_abrir_modal_plan_ia,
+    )
+
     # Inicializar estado vacío
     _renderizar_tabla()
 
@@ -713,6 +1198,7 @@ def construir_vista_estadisticas(
                     orden_dropdown,
                     btn_est_aprender,
                     btn_importar_datos,
+                    btn_plan_ia,
                     btn_tiktok_studio,
                     btn_est_actualizar,
                 ],

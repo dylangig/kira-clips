@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.5"
+APP_VERSION = "4.7.6"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.6": (
+        "Timer en vivo de reinicio de cupo en Publicador y mejoras en Estadísticas",
+        [
+            "Publicador ahora muestra un contador en vivo (Reinicio cupo) con la cuenta regresiva exacta hasta el reinicio diario del límite de subidas (00:00 PT) y su equivalente en tu hora local.",
+            "Estadísticas suma recomendaciones accionables y cadencia sugerida a partir de tus datos de YouTube/TikTok, con aplicación selectiva en un clic.",
+            "Ajustes menores en Galería, Compilador de montajes y empaquetado.",
+        ],
+    ),
     "4.7.5": (
         "Copy gamer más natural (5 arquetipos), micro-CTAs de debate y contador n/34",
         [
