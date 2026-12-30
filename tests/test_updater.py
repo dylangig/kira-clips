@@ -65,9 +65,9 @@ def test_fallback_403_rate_limit_resuelve_tag_desde_web_redirect():
 
     assert len(llamadas) == 2
     assert llamadas[0][0] == "https://api.github.com/repos/dylangig/ClipsLoL/releases/latest"
-    assert llamadas[0][2] == "ClipsLoL-Updater"
+    assert llamadas[0][2] == "KiraClips-Updater"
     assert llamadas[1][0] == "https://github.com/dylangig/ClipsLoL/releases/latest"
-    assert llamadas[1][2] == "ClipsLoL-Updater"
+    assert llamadas[1][2] == "KiraClips-Updater"
     assert res["disponible"] is True
     assert res["version_nueva"] == "99.0.0"
     assert res["url_zip"] == "https://github.com/dylangig/ClipsLoL/releases/download/v99.0.0/kira_clips.zip"
@@ -157,11 +157,11 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
     assert progreso and progreso[-1] == 100
     mock_popen.assert_called_once()
 
-    bat_path = fake_temp / "actualizar_clipslol.bat"
+    bat_path = fake_temp / "actualizar_kiraclips.bat"
     assert bat_path.is_file()
     contenido = bat_path.read_text(encoding="utf-8")
 
-    esperado_origen = fake_temp / "ClipsLoL_Update" / "extraido"
+    esperado_origen = fake_temp / "KiraClips_Update" / "extraido"
     if prefijo_zip:
         esperado_origen = esperado_origen / prefijo_zip
 
@@ -171,14 +171,14 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
     assert "taskkill /F /IM motor.exe /T >nul 2>&1" in contenido
     assert "timeout /t 3 /nobreak >nul" in contenido
     assert (
-        'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"'
+        'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\kiraclips_update.log"'
         in contenido
     )
-    assert 'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1' in contenido
+    assert 'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\kiraclips_update.log" 2>&1' in contenido
     assert "if errorlevel 8 goto :error" in contenido
     assert "if errorlevel 1 goto :error" in contenido
     assert 'start "" "%DESTINO%\\ClipsLoL\\ClipsLoL.exe"' in contenido
-    assert "%TEMP%\\clipslol_update.log" in contenido
+    assert "%TEMP%\\kiraclips_update.log" in contenido
     assert "pause" in [ln.strip() for ln in contenido.splitlines()]
     assert b"\r\r\n" not in bat_path.read_bytes()
 
@@ -190,6 +190,15 @@ def test_obtener_notas_patch_estructuradas():
     assert len(notas["nuevas"]) >= 1
     assert len(notas["corregido"]) >= 1
     assert "releases" in notas["url_releases"]
+
+
+def test_app_version_presente_en_novedades_y_notas_version():
+    assert updater.APP_VERSION in updater.NOVEDADES_VERSION
+    assert updater.APP_VERSION in updater.NOTAS_VERSION
+    notas = updater.obtener_notas_patch(updater.APP_VERSION)
+    assert notas["version"] == updater.APP_VERSION
+    assert notas["fecha"]
+    assert (len(notas["nuevas"]) + len(notas["corregido"])) >= 1
 
 
 def test_verificar_actualizacion_etag_y_304_sin_cambios():

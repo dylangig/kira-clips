@@ -49,6 +49,7 @@ También podés ver el historial completo de versiones en [Releases](https://git
 Requisitos: Python 3.11+ en Windows y FFmpeg disponible.
 
 ```powershell
+pip install -r requirements.txt
 python src/gui.py
 ```
 
@@ -64,8 +65,8 @@ Kira Clips **nunca** inyecta DLLs, no lee memoria de ningún juego ni modifica a
 
 Este proyecto se distribuye bajo la licencia **PolyForm Noncommercial 1.0.0** con un permiso adicional expreso para creadores de contenido. Consultá el archivo [LICENSE](LICENSE) para ver el texto completo.
 
-### ¿Puedo usar ClipsLoL si monetizo mi canal?
+### ¿Puedo usar Kira Clips si monetizo mi canal?
 
-**Sí.** Tenés permiso expreso para usar ClipsLoL en la creación, edición y publicación de clips, miniaturas y videos largos en canales monetizados (YouTube, Twitch, TikTok, etc.), incluyendo ingresos por anuncios, suscripciones, sponsors o donaciones.
+**Sí.** Tenés permiso expreso para usar Kira Clips en la creación, edición y publicación de clips, miniaturas y videos largos en canales monetizados (YouTube, Twitch, TikTok, etc.), incluyendo ingresos por anuncios, suscripciones, sponsors o donaciones.
 
 Lo único que **no está permitido** sin autorización expresa del autor es vender el programa, redistribuir versiones modificadas de forma comercial, integrarlo en un producto pago ni ofrecerlo como servicio pago (SaaS).

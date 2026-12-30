@@ -3148,7 +3148,7 @@ def construir_vista_config(ctx: dict) -> dict:
             tmp_p = destino.with_suffix(".tmp")
             try:
                 destino.parent.mkdir(parents=True, exist_ok=True)
-                req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.2"})
+                req = urllib.request.Request(url, headers={"User-Agent": "KiraClips/4.7"})
                 with urllib.request.urlopen(req, timeout=30) as resp:
                     total = int(resp.headers.get("Content-Length") or 0)
                     bajado = 0

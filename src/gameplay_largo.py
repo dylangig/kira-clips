@@ -791,7 +791,7 @@ def _renderizar_reencode_por_tramos(
         return False
 
     salida_p = Path(salida_mp4)
-    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_seg_", dir=str(salida_p.parent)))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="kiraclips_seg_", dir=str(salida_p.parent)))
     try:
         segs: list[Path] = []
         enc_activo_idx = 0
@@ -901,7 +901,7 @@ def _renderizar_stream_copy(
         return False
 
     salida_p = Path(salida_mp4)
-    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_copy_", dir=str(salida_p.parent)))
+    tmp_dir = Path(tempfile.mkdtemp(prefix="kiraclips_copy_", dir=str(salida_p.parent)))
     try:
         segs: list[Path] = []
         for idx, (ini, fin) in enumerate(activos):
@@ -1037,7 +1037,7 @@ def renderizar_partida_larga(
 
     grafo = generar_filter_complex_cortes(activos, incluir_audio=tiene_audio)
 
-    fd, tmp_script = tempfile.mkstemp(prefix="clipslol_fc_", suffix=".txt")
+    fd, tmp_script = tempfile.mkstemp(prefix="kiraclips_fc_", suffix=".txt")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(grafo)

@@ -94,7 +94,7 @@ def _construir_catalogo_ia() -> dict:
             # los modelos en el .env (ej. OPENROUTER_MODELS=openai/gpt-oss-120b).
             "models": _lista_env("OPENROUTER_MODELS", ""),
             "vision_models": _lista_env("OPENROUTER_VISION_MODELS", ""),
-            "headers": {"HTTP-Referer": "http://localhost", "X-Title": "LoL Clip Automator"},
+            "headers": {"HTTP-Referer": "http://localhost", "X-Title": "Kira Clips"},
             # ~50 pedidos/día en modelos :free (1000/día con una recarga única de $10). Cupo compartido.
             "limits": {"rpm": 18, "rpd": 45, "compartida": 1, "max_out": 4000, "max_imgs": 4},
         },
@@ -616,7 +616,7 @@ def _llm_gemini_nativo(prov: dict, modelo: str, contenido, temperature: float,
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": prov["key"],
-        "User-Agent": "LoL-Clip-Automator/1.0",
+        "User-Agent": "KiraClips/1.0",
     }
     headers.update(prov.get("headers") or {})
 
@@ -699,7 +699,7 @@ def _llm_http_chat(prov: dict, modelo: str, contenido, temperature: float,
     headers = {
         "Authorization": f"Bearer {prov['key']}",
         "Content-Type": "application/json",
-        "User-Agent": "LoL-Clip-Automator/1.0",
+        "User-Agent": "KiraClips/1.0",
     }
     headers.update(prov.get("headers") or {})
     if prov["name"] == "gemini":

@@ -1,7 +1,7 @@
-"""Script CLI para publicar una release de ClipsLoL en GitHub Releases.
+"""Script CLI para publicar una release de Kira Clips en GitHub Releases.
 
 Uso:
-    python fuente/publicar_release.py v1.0.0 --notas "Primera release"
+    python scripts/publicar_release.py v1.0.0 --notas "Primera release"
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ ZIP_PATH = RAIZ_DIR / "kira_clips.zip"
 
 
 def actualizar_app_version(tag: str) -> str:
-    """Actualiza APP_VERSION en fuente/updater.py si difiere de la versión indicada."""
+    """Actualiza APP_VERSION en src/updater.py si difiere de la versión indicada."""
     version = tag.strip().lstrip("vV")
     texto = UPDATER_PATH.read_text(encoding="utf-8")
     nuevo_texto, n = re.subn(
@@ -92,7 +92,7 @@ def publicar_con_api(tag: str, notas: str, zip_path: Path, repo: str, token: str
         headers={
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
-            "User-Agent": "ClipsLoL-Release-CLI",
+            "User-Agent": "KiraClips-Release-CLI",
             "Content-Type": "application/json",
         },
     )
@@ -108,7 +108,7 @@ def publicar_con_api(tag: str, notas: str, zip_path: Path, repo: str, token: str
         headers={
             "Accept": "application/vnd.github+json",
             "Authorization": f"Bearer {token}",
-            "User-Agent": "ClipsLoL-Release-CLI",
+            "User-Agent": "KiraClips-Release-CLI",
             "Content-Type": "application/zip",
         },
     )
@@ -117,7 +117,7 @@ def publicar_con_api(tag: str, notas: str, zip_path: Path, repo: str, token: str
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Publicar release de ClipsLoL en GitHub.")
+    parser = argparse.ArgumentParser(description="Publicar release de Kira Clips en GitHub.")
     parser.add_argument("tag", help="Tag de la release (ej: v1.0.0)")
     parser.add_argument("--notas", default="", help="Notas de la release")
     args = parser.parse_args()

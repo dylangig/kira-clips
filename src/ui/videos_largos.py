@@ -1708,7 +1708,7 @@ def _construir_panel_miniatura_partida(
         edit_ang: str | None = None,
         reac_png: str | None = None,
     ) -> None:
-        fd, tmp_name = tempfile.mkstemp(prefix="clipslol_prev_", suffix=".jpg")
+        fd, tmp_name = tempfile.mkstemp(prefix="kiraclips_prev_", suffix=".jpg")
         os.close(fd)
         tmp_path = Path(tmp_name)
         raw_bytes: bytes | None = None

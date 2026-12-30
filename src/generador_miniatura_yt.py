@@ -127,7 +127,7 @@ def _escribir_atomico_bytes(destino: Path, data: bytes) -> None:
 
 
 def _http_get_bytes(url: str, timeout: int = 12) -> bytes:
-    req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.2"})
+    req = urllib.request.Request(url, headers={"User-Agent": "KiraClips/4.7"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read()
 
@@ -339,7 +339,7 @@ def extraer_frame_vod(vod_path: str | Path, segundo: float = 120.0, ffmpeg_bin: 
     vp = Path(vod_path)
     if not vp.exists():
         return None
-    fd, tmp_name = tempfile.mkstemp(prefix="clipslol_thumb_bg_", suffix=".jpg")
+    fd, tmp_name = tempfile.mkstemp(prefix="kiraclips_thumb_bg_", suffix=".jpg")
     os.close(fd)
     tmp_jpg = Path(tmp_name)
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0

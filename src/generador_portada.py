@@ -218,7 +218,7 @@ def _llamar_gemini_vision(grid_img, config=None):
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": key,
-        "User-Agent": "ClipsLoL-Portada/1.0",
+        "User-Agent": "KiraClips-Portada/1.0",
     }
     parts = [
         {"text": prompt},

@@ -90,7 +90,7 @@ def _preparar_miniatura_yt(miniatura_path: Path) -> tuple[Path, bool]:
         buf = BytesIO()
         rgb.save(buf, format="JPEG", quality=calidad, subsampling=0, optimize=True)
         if buf.tell() <= MAX_THUMB_BYTES:
-            fd, tmp_name = tempfile.mkstemp(prefix="clipslol_yt_thumb_", suffix=".jpg")
+            fd, tmp_name = tempfile.mkstemp(prefix="kiraclips_yt_thumb_", suffix=".jpg")
             os.close(fd)
             tmp_path = Path(tmp_name)
             _escribir_bytes_atomico(tmp_path, buf.getvalue())
@@ -99,7 +99,7 @@ def _preparar_miniatura_yt(miniatura_path: Path) -> tuple[Path, bool]:
     # Ultimo respaldo: subsampling estandar 4:2:0
     buf = BytesIO()
     rgb.save(buf, format="JPEG", quality=78, optimize=True)
-    fd, tmp_name = tempfile.mkstemp(prefix="clipslol_yt_thumb_", suffix=".jpg")
+    fd, tmp_name = tempfile.mkstemp(prefix="kiraclips_yt_thumb_", suffix=".jpg")
     os.close(fd)
     tmp_path = Path(tmp_name)
     _escribir_bytes_atomico(tmp_path, buf.getvalue())

@@ -370,12 +370,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 fuente_frame = vp
 
             tmp_dir = Path(tempfile.gettempdir())
-            for viejo in tmp_dir.glob("clipslol_prev916_*.jpg"):
+            for viejo in tmp_dir.glob("kiraclips_prev916_*.jpg"):
                 try:
                     viejo.unlink()
                 except Exception:
                     pass
-            dest = tmp_dir / f"clipslol_prev916_{int(time.time() * 1000)}_{seq_actual}.jpg"
+            dest = tmp_dir / f"kiraclips_prev916_{int(time.time() * 1000)}_{seq_actual}.jpg"
             ff_bin = _ubicar_binario_edicion("ffmpeg")
             extraido = False
             for t_seek in ("1.0", "0.0"):
@@ -1273,7 +1273,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             import tempfile
             err = ""
             out_mp4 = carp_p / f"{vp.stem}_sub.tmp.mp4"
-            tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_burbujas_"))
+            tmp_dir = Path(tempfile.mkdtemp(prefix="kiraclips_burbujas_"))
             try:
                 import subtitulos_ass as sa
                 import render_graficos as rg
@@ -2958,12 +2958,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
         def _worker_frame_foco() -> None:
             ffmpeg_bin = _ubicar_binario_edicion("ffmpeg")
             tmp_dir_foco = Path(tempfile.gettempdir())
-            for viejo_f in tmp_dir_foco.glob(f"clipslol_foco_{os.getpid()}_*.jpg"):
+            for viejo_f in tmp_dir_foco.glob(f"kiraclips_foco_{os.getpid()}_*.jpg"):
                 try:
                     viejo_f.unlink()
                 except OSError:
                     pass
-            dest = tmp_dir_foco / f"clipslol_foco_{os.getpid()}_{int(time.time() * 1000)}.jpg"
+            dest = tmp_dir_foco / f"kiraclips_foco_{os.getpid()}_{int(time.time() * 1000)}.jpg"
             ok_ext = False
             for t_cand in (max(0.0, float(seg_obj)), 1.0, 0.2):
                 try:

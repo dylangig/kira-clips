@@ -1,4 +1,4 @@
-"""banco_estilo.py — Banco local de ganchos y CTAs reales para ClipsLoL (V3).
+"""banco_estilo.py — Banco local de ganchos y CTAs reales para Kira Clips (V3).
 
 Combina 3 fuentes en App/banco_estilo.json:
   1. `ejemplos_usuario`: ganchos y CTAs que vos mismo editás/aplicás en Galería (máxima prioridad).
@@ -1225,7 +1225,7 @@ def descargar_portadas_referencia(
             try:
                 req = urllib.request.Request(
                     turl,
-                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ClipsLoL/1.0"},
+                    headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) KiraClips/1.0"},
                 )
                 with urllib.request.urlopen(req, timeout=12) as resp:
                     raw = resp.read()
@@ -1445,7 +1445,7 @@ def analizar_portadas_referencia_ia(
         'Devolvé ÚNICAMENTE JSON válido: [{"patrones_visuales": "...", "frases_portada": ["..."]}]'
     )
 
-    with tempfile.TemporaryDirectory(prefix="clipslol_portadas_") as td:
+    with tempfile.TemporaryDirectory(prefix="kiraclips_portadas_") as td:
         partes: list[dict] = [ia_clientes._parte_texto(prompt)]
         analizadas = 0
         for idx, ruta_img in enumerate(seleccion):
@@ -1495,7 +1495,7 @@ def analizar_portadas_referencia_ia(
 
 
 def _parse_args(argv=None):
-    p = argparse.ArgumentParser(description="Investigador y gestor de App/banco_estilo.json para ClipsLoL")
+    p = argparse.ArgumentParser(description="Investigador y gestor de App/banco_estilo.json para Kira Clips")
     p.add_argument("--investigar", action="store_true", help="Investiga canales con yt-dlp y actualiza App/banco_estilo.json")
     p.add_argument("--canales", default="", help="Lista separada por comas (ej: @Werlyb,@AloisNL,@Th3Antonio,@Makkro,@Aatreuslol)")
     p.add_argument("--max", type=int, default=35, dest="max_por_canal", help="Máximo de videos a inspeccionar por canal")

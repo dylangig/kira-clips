@@ -282,7 +282,7 @@ def obtener_icono_campeon_png(
     version = obtener_version_ddragon(carpeta.parent) if obtener_version_ddragon else "14.24.1"
     url = f"https://ddragon.leagueoflegends.com/cdn/{version}/img/champion/{champ_id}.png"
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.2"})
+        req = urllib.request.Request(url, headers={"User-Agent": "KiraClips/4.7"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read()
         if not raw or not raw.startswith(b"\x89PNG"):
@@ -348,7 +348,7 @@ def _cargar_mapa_agentes_valorant(carpeta: Path, permitir_descarga: bool = True)
         try:
             req = urllib.request.Request(
                 "https://valorant-api.com/v1/agents?isPlayableCharacter=true",
-                headers={"User-Agent": "ClipsLoL/4.4"},
+                headers={"User-Agent": "KiraClips/4.7"},
             )
             with urllib.request.urlopen(req, timeout=8) as resp:
                 payload = json.loads(resp.read().decode("utf-8", errors="replace"))
@@ -390,7 +390,7 @@ def obtener_icono_agente_valorant_png(
     if not url:
         return None
     try:
-        req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.4"})
+        req = urllib.request.Request(url, headers={"User-Agent": "KiraClips/4.7"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             raw = resp.read()
         if not raw or not raw.startswith(b"\x89PNG"):

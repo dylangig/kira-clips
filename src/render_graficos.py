@@ -871,7 +871,7 @@ def quemar_warning_volumen_clip(
     if not vin.is_file():
         raise FileNotFoundError(f"Video no encontrado: {vin}")
     vout.parent.mkdir(parents=True, exist_ok=True)
-    tmp_png = Path(tempfile.gettempdir()) / f"clipslol_volwarn_{os.getpid()}.png"
+    tmp_png = Path(tempfile.gettempdir()) / f"kiraclips_volwarn_{os.getpid()}.png"
     try:
         from PIL import Image, ImageDraw, ImageFont
         try:
@@ -1796,7 +1796,7 @@ def generar_preview_estilo_texto_base64(
         try:
             wm_plat, wm_nom, wm_est = watermark_preview
             if str(wm_nom or "").strip():
-                tmp_wm = Path(tempfile.gettempdir()) / f"clipslol_prev_wm_{os.getpid()}.png"
+                tmp_wm = Path(tempfile.gettempdir()) / f"kiraclips_prev_wm_{os.getpid()}.png"
                 try:
                     res_wm = generar_watermark_overlay_png(
                         wm_plat,
@@ -1837,8 +1837,8 @@ def generar_preview_estilo_texto_base64(
     # 2) Burbuja de subtítulo abajo (con avatar sintético de ejemplo)
     try:
         import subtitulos_ass as _sa
-        tmp_av = Path(tempfile.gettempdir()) / f"clipslol_prev_av_{os.getpid()}.png"
-        tmp_bub = Path(tempfile.gettempdir()) / f"clipslol_prev_bub_{os.getpid()}.png"
+        tmp_av = Path(tempfile.gettempdir()) / f"kiraclips_prev_av_{os.getpid()}.png"
+        tmp_bub = Path(tempfile.gettempdir()) / f"kiraclips_prev_bub_{os.getpid()}.png"
         try:
             av = Image.new("RGBA", (96, 96), (34, 52, 78, 255))
             da = ImageDraw.Draw(av, "RGBA")

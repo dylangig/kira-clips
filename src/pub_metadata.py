@@ -1,4 +1,4 @@
-"""pub_metadata.py — Helpers de copy, hashtags y lectura de metadatos para ClipsLoL Publicador."""
+"""pub_metadata.py — Helpers de copy, hashtags y lectura de metadatos para Kira Clips Publicador."""
 
 from __future__ import annotations
 

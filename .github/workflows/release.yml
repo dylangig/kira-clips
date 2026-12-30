@@ -1,4 +1,4 @@
-name: Build and Release ClipsLoL
+name: Build and Release Kira Clips
 
 on:
   push:
@@ -28,7 +28,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install pyinstaller flet flet-desktop flet-video faster-whisper tzdata pillow yt-dlp
+          pip install pyinstaller
 
       - name: Update APP_VERSION in updater.py
         shell: pwsh
@@ -60,14 +60,32 @@ jobs:
           print(f"APP_VERSION actualizado a {tag}")
           '@ | python -
 
-      - name: Build ClipsLoL.exe and motor.exe
+      - name: Build Kira Clips (ClipsLoL.spec unificado)
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean packaging/ClipsLoL.spec
-          pyinstaller --noconfirm --clean packaging/motor.spec
           if (-not (Test-Path "dist\ClipsLoL\ClipsLoL.exe")) { throw "Falta dist\ClipsLoL\ClipsLoL.exe" }
+          if (-not (Test-Path "dist\ClipsLoL\motor.exe")) { throw "Falta dist\ClipsLoL\motor.exe" }
           if (-not (Test-Path "dist\ClipsLoL\_internal\flet\controls\material\icons.json")) { throw "Falta icons.json de Flet en _internal" }
-          if (-not (Test-Path "dist\motor.exe")) { throw "Falta dist\motor.exe" }
+          if (-not (Test-Path "dist\ClipsLoL\_internal\faster_whisper\assets\silero_vad_v6.onnx")) { throw "Falta silero_vad_v6.onnx en _internal" }
+          if (-not (Test-Path "dist\ClipsLoL\_internal\psutil")) { throw "Falta psutil en _internal" }
+
+      - name: Download official FFmpeg binaries
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile "ffmpeg_dl.zip"
+          New-Item -ItemType Directory -Force -Path "dist\ffmpeg_tmp" | Out-Null
+          New-Item -ItemType Directory -Force -Path "dist\ffmpeg_bin" | Out-Null
+          Expand-Archive -Path "ffmpeg_dl.zip" -DestinationPath "dist\ffmpeg_tmp" -Force
+          $ff = Get-ChildItem -Path "dist\ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          $fp = Get-ChildItem -Path "dist\ffmpeg_tmp" -Recurse -Filter "ffprobe.exe" | Select-Object -First 1
+          if (-not $ff -or -not $fp) { throw "No se encontraron ffmpeg.exe / ffprobe.exe en el archivo descargado" }
+          Copy-Item -Path $ff.FullName -Destination "dist\ffmpeg_bin\ffmpeg.exe" -Force
+          Copy-Item -Path $fp.FullName -Destination "dist\ffmpeg_bin\ffprobe.exe" -Force
+          Remove-Item -Path "ffmpeg_dl.zip", "dist\ffmpeg_tmp" -Recurse -Force
+          if (-not (Test-Path "dist\ffmpeg_bin\ffmpeg.exe")) { throw "Falta dist\ffmpeg_bin\ffmpeg.exe" }
+          if (-not (Test-Path "dist\ffmpeg_bin\ffprobe.exe")) { throw "Falta dist\ffmpeg_bin\ffprobe.exe" }
 
       - name: Package kira_clips.zip for updater
         id: pkg
@@ -75,22 +93,50 @@ jobs:
         run: |
           @'
           import hashlib
+          import json
           import os
+          import sys
           import zipfile
           from pathlib import Path
+
+          sys.path.insert(0, str(Path("scripts").resolve()))
+          from crear_paquete_tester import LEEME_TXT, PLANTILLA_CONFIG
 
           dist_dir = Path("dist")
           zip_path = Path("kira_clips.zip")
           if zip_path.exists():
               zip_path.unlink()
 
+          empty_folders = (
+              "VODs",
+              "Clips_Listos",
+              "Eventos_LoL",
+              "Clips_Para_Publicar",
+              "Clips_Publicados",
+              "Videos_Largos",
+              "logs",
+          )
+          config_json = json.dumps(PLANTILLA_CONFIG, ensure_ascii=False, indent=2) + "\n"
+
           with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-              zf.write(dist_dir / "motor.exe", arcname="motor.exe")
+              # ClipsLoL/ unificado (incluye ClipsLoL.exe, motor.exe y _internal/ compartido; sin duplicar motor.exe en raíz)
               clipslol_dir = dist_dir / "ClipsLoL"
               for item in sorted(clipslol_dir.rglob("*")):
                   if item.is_file():
                       arcname = (Path("ClipsLoL") / item.relative_to(clipslol_dir)).as_posix()
                       zf.write(item, arcname=arcname)
+
+              # Binarios externos de FFmpeg para instalaciones limpias
+              zf.write(dist_dir / "ffmpeg_bin" / "ffmpeg.exe", arcname="ffmpeg.exe")
+              zf.write(dist_dir / "ffmpeg_bin" / "ffprobe.exe", arcname="ffprobe.exe")
+
+              # Estructura de runtime vacía y archivos limpios de arranque
+              for carpeta in empty_folders:
+                  zf.writestr(f"{carpeta}/", "")
+              zf.writestr("logs/historial_ganchos.json", "[]")
+              zf.writestr("config.json", config_json)
+              zf.writestr("ClipsLoL/config.json", config_json)
+              zf.writestr("LEEME.txt", LEEME_TXT)
 
           size_mb = int(round(zip_path.stat().st_size / (1024 * 1024)))
           h = hashlib.sha256()

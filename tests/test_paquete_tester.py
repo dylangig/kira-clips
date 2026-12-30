@@ -140,3 +140,19 @@ def test_leeme_y_logger_flag(tmp_path):
     assert "Iniciar Logger" in leeme
     assert "aistudio.google.com/apikey" in leeme
     assert "console.groq.com/keys" in leeme
+
+
+def test_paquete_tester_no_copia_motor_onedir_huerfano_a_raiz(tmp_path):
+    app = tmp_path / "App"
+    clipslol = app / "ClipsLoL"
+    clipslol.mkdir(parents=True)
+    (clipslol / "ClipsLoL.exe").write_bytes(b"gui")
+    (clipslol / "motor.exe").write_bytes(b"motor-onedir")
+    # Sin App/motor.exe en raíz: no debe copiarse ClipsLoL/motor.exe a raíz sin _internal/
+    salida = tmp_path / "kira_clips.zip"
+    crear_paquete_tester.construir_paquete_tester(app, salida)
+    with zipfile.ZipFile(salida) as zf:
+        names = zf.namelist()
+        assert "ClipsLoL/motor.exe" in names
+        assert "motor.exe" not in names
+        assert "Videos_Largos/" in names

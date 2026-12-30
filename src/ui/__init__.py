@@ -1,4 +1,4 @@
-"""Paquete UI modular para la interfaz gráfica de ClipsLoL."""
+"""Paquete UI modular para la interfaz gráfica de Kira Clips."""
 
 from .tema import (
     AMBER,

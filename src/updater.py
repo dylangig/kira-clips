@@ -169,6 +169,108 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.7.6": {
+        "fecha": "29 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Timer en vivo de reinicio de cupo en Publicador.",
+                "Muestra la cuenta regresiva exacta hasta el reinicio diario del límite de subidas (00:00 PT) y su equivalente en tu hora local.",
+            ),
+            (
+                "Recomendaciones y cadencia sugerida en Estadísticas.",
+                "Calcula sugerencias accionables a partir de tus datos de YouTube/TikTok con aplicación selectiva en un clic.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Ajustes menores en Galería, Compilador y empaquetado.",
+                "Se pulieron detalles visuales y de consistencia en la compilación de montajes y generación de paquetes.",
+            ),
+        ],
+    },
+    "4.7.5": {
+        "fecha": "28 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Copy gamer natural con 5 arquetipos y micro-CTAs.",
+                "Títulos, ganchos y CTAs en español rioplatense natural con el estilo del canal integrado también al procesar en lote.",
+            ),
+            (
+                "Contadores en vivo (n/34) en Galería.",
+                "Indican el largo de Gancho y CTA en tiempo real y reservan margen limpio entre el gancho superior y la marca de agua 9:16.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Soporte agnóstico mejorado para otros juegos.",
+                "No agrega '| LoL' en Valorant/TFT/genérico y evita cortar preguntas a medias.",
+            ),
+        ],
+    },
+    "4.7.4": {
+        "fecha": "28 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Sincronización entre YouTube y TikTok en colas programadas.",
+                "Si un clip nuevo falla en YouTube o una red alcanza su cupo diario, la otra espera para evitar el desfase de turnos.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Fix de títulos rechazados en YouTube (invalidTitle).",
+                "Limpia < >, caracteres invisibles y exceso de 100 unidades UTF-16 con emojis, con reintento automático seguro.",
+            ),
+        ],
+    },
+    "4.7.3": {
+        "fecha": "28 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Interfaz simplificada en Publicador, Procesar, Galería y Videos Largos.",
+                "Menú lateral agrupado en Flujo principal (1-2-3) y Extras, consola colapsable y envío directo a Publicador.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Correcciones en Configuración y Encuadre.",
+                "Se arregló el error visual en Opciones avanzadas de corte, presets duplicados/SoloBoom y persistencia del modelo Whisper.",
+            ),
+        ],
+    },
+    "4.7.2": {
+        "fecha": "27 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Asistente inicial y Guía rápida interactiva en Procesar.",
+                "Paso a paso centrado en Google Gemini gratis con 5 pasos clicables que se tildan solos.",
+            ),
+            (
+                "Imagen default real en el Editor de Encuadre.",
+                "Overlay limpio sobre una partida real de LoL para facilitar el ajuste inicial.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Validación real de API Keys con botón Probar.",
+                "Verifica la clave en vivo, la guarda automáticamente y evita que se borre al abrir Configuración.",
+            ),
+        ],
+    },
+    "4.7.1": {
+        "fecha": "27 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Recorte fino de barra KDA en el Editor de Encuadre.",
+                "Redimensionable desde las 4 esquinas con lupa ampliada y ajuste de 1 px (X, Y, Ancho y Alto).",
+            ),
+        ],
+        "corregido": [
+            (
+                "Vista previa 9:16 despejada y guardado exacto en 1080p.",
+                "Se quitó la barra divisoria azul sobre la vista previa y Aplicar y Guardar activa automáticamente el encuadre personalizado.",
+            ),
+        ],
+    },
     "4.7.0": {
         "fecha": "27 de diciembre de 2026",
         "nuevas": [
@@ -520,7 +622,7 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
     web_url = f"https://github.com/{repo_final}/releases/latest"
     req = urllib.request.Request(
         web_url,
-        headers={"User-Agent": "ClipsLoL-Updater"},
+        headers={"User-Agent": "KiraClips-Updater"},
         method="HEAD",
     )
     try:
@@ -530,7 +632,7 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
         if exc.code == 405:
             req_get = urllib.request.Request(
                 web_url,
-                headers={"User-Agent": "ClipsLoL-Updater"},
+                headers={"User-Agent": "KiraClips-Updater"},
             )
             with urllib.request.urlopen(req_get, timeout=timeout) as resp:
                 final_url = str(resp.geturl() or "")
@@ -575,7 +677,7 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8, etag: str
     try:
         headers = {
             "Accept": "application/vnd.github+json",
-            "User-Agent": "ClipsLoL-Updater",
+            "User-Agent": "KiraClips-Updater",
         }
         if etag:
             headers["If-None-Match"] = str(etag)
@@ -745,13 +847,13 @@ def descargar_e_instalar_actualizacion(
     ruta_base_app: str | Path,
     callback_progreso: Callable[[int], None] | None = None,
 ) -> bool:
-    """Descarga el .zip en %TEMP%\\ClipsLoL_Update\\, lo descomprime y lanza actualizar_clipslol.bat."""
+    """Descarga el .zip en %TEMP%\\KiraClips_Update\\, lo descomprime y lanza actualizar_kiraclips.bat."""
     if not url_zip:
         raise ValueError("URL del paquete .zip vacía.")
 
     base_app = Path(ruta_base_app).resolve()
     temp_dir = Path(tempfile.gettempdir())
-    update_dir = temp_dir / "ClipsLoL_Update"
+    update_dir = temp_dir / "KiraClips_Update"
     if update_dir.exists():
         shutil.rmtree(update_dir, ignore_errors=True)
     update_dir.mkdir(parents=True, exist_ok=True)
@@ -762,7 +864,7 @@ def descargar_e_instalar_actualizacion(
 
     req = urllib.request.Request(
         url_zip,
-        headers={"User-Agent": f"ClipsLoL-Updater/{APP_VERSION}"},
+        headers={"User-Agent": f"KiraClips-Updater/{APP_VERSION}"},
     )
     with urllib.request.urlopen(req, timeout=60) as resp:
         total = int(resp.headers.get("Content-Length") or 0)
@@ -796,7 +898,7 @@ def descargar_e_instalar_actualizacion(
     origen_str = str(origen.resolve()).rstrip("\\/")
     destino_str = str(base_app).rstrip("\\/")
     update_dir_str = str(update_dir.resolve()).rstrip("\\/")
-    bat_path = temp_dir / "actualizar_clipslol.bat"
+    bat_path = temp_dir / "actualizar_kiraclips.bat"
 
     bat_contenido = (
         "@echo off\r\n"
@@ -805,21 +907,21 @@ def descargar_e_instalar_actualizacion(
         f'set "DESTINO={destino_str}"\r\n'
         'cd /d "%TEMP%" >nul 2>&1\r\n'
         "echo ============================================================\r\n"
-        "echo   Actualizando ClipsLoL - NO cierres esta ventana...\r\n"
+        "echo   Actualizando Kira Clips - NO cierres esta ventana...\r\n"
         "echo   Esto puede tardar entre 20 y 60 segundos.\r\n"
         "echo ============================================================\r\n"
-        "echo [1/3] Cerrando ClipsLoL en segundo plano...\r\n"
+        "echo [1/3] Cerrando Kira Clips en segundo plano...\r\n"
         "taskkill /F /IM ClipsLoL.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM motor.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM flet.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM logger.exe /T >nul 2>&1\r\n"
         "timeout /t 3 /nobreak >nul\r\n"
-        "echo [2/3] Reemplazando archivos de ClipsLoL (espera a que termine)...\r\n"
-        'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"\r\n'
+        "echo [2/3] Reemplazando archivos de Kira Clips (espera a que termine)...\r\n"
+        'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\kiraclips_update.log"\r\n'
         "if errorlevel 8 goto :error\r\n"
-        "echo [3/3] Actualizando motor.exe e iniciando ClipsLoL...\r\n"
+        "echo [3/3] Actualizando motor.exe e iniciando Kira Clips...\r\n"
         + (
-            'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1\r\n'
+            'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\kiraclips_update.log" 2>&1\r\n'
             "if errorlevel 1 goto :error\r\n"
             if tiene_motor_raiz
             else ""
@@ -834,8 +936,8 @@ def descargar_e_instalar_actualizacion(
         "\r\n"
         ":error\r\n"
         "echo.\r\n"
-        "echo [ERROR] Fallo el reemplazo de archivos durante la actualizacion de ClipsLoL.\r\n"
-        'echo Revisa el registro de errores en "%TEMP%\\clipslol_update.log"\r\n'
+        "echo [ERROR] Fallo el reemplazo de archivos durante la actualizacion de Kira Clips.\r\n"
+        'echo Revisa el registro de errores en "%TEMP%\\kiraclips_update.log"\r\n'
         "pause\r\n"
         "exit /b 1\r\n"
     )
@@ -843,7 +945,7 @@ def descargar_e_instalar_actualizacion(
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     subprocess.Popen(
-        ["cmd.exe", "/c", "start", "Actualizando ClipsLoL", "cmd.exe", "/c", str(bat_path)],
+        ["cmd.exe", "/c", "start", "Actualizando Kira Clips", "cmd.exe", "/c", str(bat_path)],
         cwd=str(temp_dir),
         creationflags=creationflags,
         close_fds=True,

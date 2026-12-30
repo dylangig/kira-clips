@@ -1,4 +1,4 @@
-"""gui.py — Interfaz gráfica (Flet) del Automatizador de Clips de LoL.
+"""gui.py — Interfaz gráfica (Flet) de Kira Clips.
 
 Vistas:
   1. Procesar  → control del logger en vivo + recorte de VODs con consola en vivo.
@@ -2039,7 +2039,7 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
             resample = getattr(PILImage, "Resampling", None)
             lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
             gameplay_y_1080 = int(round(gameplay_top * 1920.0 / max(th, 1)))
-            with _tf_wm.TemporaryDirectory(prefix="clipslol_wm_prev_") as _td_wm:
+            with _tf_wm.TemporaryDirectory(prefix="kiraclips_wm_prev_") as _td_wm:
                 _tmp_wm = Path(_td_wm) / "wm.png"
                 _res_wm = _rg_wm.generar_watermark_overlay_png(
                     plat,
@@ -3309,7 +3309,7 @@ def main(page: ft.Page) -> None:
                     else:
                         script_actual = str(Path(__file__).resolve())
                         linea_start = f'start "" /D "{BASE_DIR}" "{sys.executable}" "{script_actual}"\r\n'
-                    bat_path = Path(tempfile.gettempdir()) / f"clipslol_restart_{pid_actual}.bat"
+                    bat_path = Path(tempfile.gettempdir()) / f"kiraclips_restart_{pid_actual}.bat"
                     bat_contenido = (
                         "@echo off\r\n"
                         "timeout /t 1 /nobreak >nul\r\n"
@@ -3818,14 +3818,14 @@ def _placeholder_portada():
 def _preparar_preview_portada_temp(ruta_portada) -> str:
     """Copia portada (.png o .jpg) a un archivo temporal único con cache-busting."""
     tmp_dir = Path(tempfile.gettempdir())
-    for old in tmp_dir.glob("clipslol_portada_*"):
+    for old in tmp_dir.glob("kiraclips_portada_*"):
         try:
             old.unlink()
         except Exception:
             pass
     ts = int(time.time() * 1000)
     suf = Path(ruta_portada).suffix or ".png"
-    dest = tmp_dir / f"clipslol_portada_{ts}{suf}"
+    dest = tmp_dir / f"kiraclips_portada_{ts}{suf}"
     shutil.copy2(str(ruta_portada), str(dest))
     return str(dest)
 

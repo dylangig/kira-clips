@@ -521,7 +521,7 @@ def compilar_montaje(
     ffmpeg_bin = str(FFMPEG_PATH or "ffmpeg")
     total = len(segmentos)
 
-    tmp_root = Path(tempfile.mkdtemp(prefix="clipslol_montaje_"))
+    tmp_root = Path(tempfile.mkdtemp(prefix="kiraclips_montaje_"))
     try:
         rutas_partes: list[Path] = []
         segmentos_meta: list[dict] = []
