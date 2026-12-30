@@ -87,6 +87,47 @@ def construir_vista_config(ctx: dict) -> dict:
     on_config_guardada_fn = ctx.get("on_config_guardada_fn")
     aplicar_perfil_fn = ctx.get("aplicar_perfil_fn")
     mostrar_guia_rapida_fn = ctx.get("mostrar_guia_rapida_fn")
+    registrar_cleanup_fn = ctx.get("registrar_cleanup_fn")
+
+    _debounce_lock = threading.Lock()
+    _debounce_timers: dict[str, threading.Timer] = {}
+
+    def _cancelar_debounces() -> None:
+        with _debounce_lock:
+            timers = list(_debounce_timers.values())
+            _debounce_timers.clear()
+        for _tm in timers:
+            try:
+                _tm.cancel()
+            except Exception:
+                pass
+
+    def _programar_debounce(clave: str, fn, delay: float = 0.25) -> None:
+        def _run() -> None:
+            with _debounce_lock:
+                _debounce_timers.pop(clave, None)
+            if callable(dispatch_ui_fn):
+                dispatch_ui_fn(fn)
+            else:
+                try:
+                    fn()
+                except Exception:
+                    pass
+
+        tm = threading.Timer(float(delay), _run)
+        tm.daemon = True
+        with _debounce_lock:
+            prev = _debounce_timers.get(clave)
+            _debounce_timers[clave] = tm
+        if prev is not None:
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+        tm.start()
+
+    if callable(registrar_cleanup_fn):
+        registrar_cleanup_fn(_cancelar_debounces)
 
     campos_proveedor: dict[str, ft.TextField] = {}
     etiquetas = {
@@ -1221,9 +1262,9 @@ def construir_vista_config(ctx: dict) -> dict:
     cam_switch.on_change = _on_toggle_change
     kda_switch.on_change = _on_toggle_change
 
-    # preview en vivo al editar coordenadas
+    # preview en vivo al editar coordenadas (con debounce)
     def _on_coord_change(e=None):
-        _actualizar_preview_encuadre()
+        _programar_debounce("encuadre_preview", _actualizar_preview_encuadre, 0.25)
 
     for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
         try:
@@ -1296,11 +1337,15 @@ def construir_vista_config(ctx: dict) -> dict:
             elif getattr(watermark_estilo, "value", None) in _ESTILOS_VALIDOS_WM:
                 watermark_estilo.value = str(watermark_estilo.value)
         _watermark_to_config()
-        _actualizar_preview_encuadre()
-        try:
-            _actualizar_preview_estilo_texto()
-        except Exception:
-            pass
+
+        def _render_wm_previews() -> None:
+            _actualizar_preview_encuadre()
+            try:
+                _actualizar_preview_estilo_texto()
+            except Exception:
+                pass
+
+        _programar_debounce("wm_preview", _render_wm_previews, 0.25)
         try:
             marcar_cambios_sin_guardar()
         except Exception:
@@ -2077,7 +2122,7 @@ def construir_vista_config(ctx: dict) -> dict:
                     sl_cam_blur.update()
                 except Exception:
                     pass
-                _render_preview()
+                _programar_debounce("cam_preview", _render_preview, 0.25)
 
             def _llenar_ancho_click(_e=None):
                 cam_out_state["ancho"] = 1080
@@ -2095,7 +2140,8 @@ def construir_vista_config(ctx: dict) -> dict:
                 _render_preview()
 
             def _on_sl_alto(e):
-                _aplicar_altura_bloque(int(round(float(e.control.value))), rerender=True)
+                _aplicar_altura_bloque(int(round(float(e.control.value))), rerender=False)
+                _programar_debounce("cam_preview", _render_preview, 0.25)
 
             def _on_sl_blur(e):
                 v = max(0, min(12, int(round(float(e.control.value)))))
@@ -2105,7 +2151,7 @@ def construir_vista_config(ctx: dict) -> dict:
                     lbl_cam_blur.update()
                 except Exception:
                     pass
-                _render_preview()
+                _programar_debounce("cam_preview", _render_preview, 0.25)
 
             sl_cam_ancho = ft.Slider(
                 min=540, max=1080, value=cam_out_state["ancho"], divisions=27,
@@ -2841,9 +2887,15 @@ def construir_vista_config(ctx: dict) -> dict:
                 dispatch_ui_fn(_ui_ok)
                 time.sleep(0.3)
                 threading.Timer(1.2, lambda: os._exit(0)).start()
-                try:
-                    page.window.close()
-                except Exception:
+
+                def _cerrar_ventana() -> None:
+                    try:
+                        page.window.close()
+                    except Exception:
+                        os._exit(0)
+
+                ok_cerrar = dispatch_ui_fn(_cerrar_ventana)
+                if ok_cerrar is False:
                     os._exit(0)
             except Exception as exc:
                 msg_err = str(exc)
@@ -3005,6 +3057,7 @@ def construir_vista_config(ctx: dict) -> dict:
                     _sincronizar_proveedores_desde_config(),
                     on_config_guardada_fn() if callable(on_config_guardada_fn) else None,
                 ),
+                dispatch_ui_fn=dispatch_ui_fn,
             )
         except Exception as ex_ob:
             log_fn(f"[ERROR] No se pudo abrir el asistente inicial: {ex_ob}")
@@ -3418,7 +3471,7 @@ def construir_vista_config(ctx: dict) -> dict:
             return
         try:
             ruta_f = seleccionar_archivo_nativo_windows(
-                filtro="Fuentes (*.ttf;*.otf;*.ttc)|*.ttf;*.otf;*.ttc|Todos (*.*)|*.*"
+                filtro="Fuentes (*.ttf;*.otf;*.ttc)\0*.ttf;*.otf;*.ttc\0Todos (*.*)\0*.*\0\0"
             )
         except Exception:
             ruta_f = None
@@ -3662,6 +3715,7 @@ def construir_vista_config(ctx: dict) -> dict:
         "perfil_juego_dropdown": perfil_juego_dropdown,
         "sincronizar_layout_desde_config": _sincronizar_layout_desde_config,
         "sincronizar_proveedores_desde_config": _sincronizar_proveedores_desde_config,
+        "cancelar_debounces": _cancelar_debounces,
     }
 
 

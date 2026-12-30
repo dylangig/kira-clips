@@ -260,6 +260,73 @@ cargar_vods = escanear_vods
 vods_disponibles = escanear_vods
 
 
+def _log_ui_error(contexto: str, exc: BaseException) -> None:
+    """Registra errores de despacho UI en stderr de forma segura (console=False)."""
+    err = getattr(sys, "stderr", None)
+    if err is None:
+        return
+    try:
+        err.write(f"[UI:{contexto}] {type(exc).__name__}: {exc}\n")
+        err.flush()
+    except Exception:
+        pass
+
+
+def _crear_dispatch_ui(page):
+    """Devuelve un dispatcher seguro hacia el hilo principal de Flet.
+
+    Nunca ejecuta el callback en el hilo secundario si ``page.run_task`` falla.
+    """
+    async def _ejecutar_en_principal(fn, *args, **kwargs):
+        try:
+            fn(*args, **kwargs)
+        except Exception as ex:
+            _log_ui_error("_ejecutar_en_principal", ex)
+
+    def _dispatch_ui(fn, *args, **kwargs) -> bool:
+        if page is None:
+            return False
+        try:
+            page.run_task(_ejecutar_en_principal, fn, *args, **kwargs)
+            return True
+        except Exception as ex:
+            _log_ui_error("_dispatch_ui", ex)
+            return False
+
+    return _dispatch_ui
+
+
+def _escapar_ps_comillas_simples(texto: str) -> str:
+    """Escapa texto para literales entre comillas simples en PowerShell."""
+    return str(texto or "").replace("\r", " ").replace("\n", " ").replace("'", "''")
+
+
+def _construir_ps_toast(titulo: str, mensaje: str) -> str:
+    """Genera el comando PowerShell de notificación toast sin inyección por comillas."""
+    t_esc = _escapar_ps_comillas_simples(titulo)
+    m_esc = _escapar_ps_comillas_simples(mensaje)
+    return (
+        "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
+        "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
+        "$texts = $xml.GetElementsByTagName('text');"
+        f"$texts[0].AppendChild($xml.CreateTextNode('{t_esc}')) | Out-Null;"
+        f"$texts[1].AppendChild($xml.CreateTextNode('{m_esc}')) | Out-Null;"
+        "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
+        "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Kira Clips').Show($toast)"
+    )
+
+
+def _construir_bat_reinicio(pid_actual: int, linea_start: str) -> str:
+    """Construye el script .bat para reiniciar únicamente el árbol de procesos de este PID."""
+    return (
+        "@echo off\r\n"
+        "timeout /t 1 /nobreak >nul\r\n"
+        f"taskkill /F /PID {int(pid_actual)} /T >nul 2>&1\r\n"
+        + str(linea_start)
+        + 'del "%~f0" >nul 2>&1\r\n'
+    )
+
+
 def enviar_clip_a_cola(carpeta, page=None) -> None:
     """Envía un clip (o selección) de la Galería a la Cola de publicación.
 
@@ -272,6 +339,29 @@ def enviar_clip_a_cola(carpeta, page=None) -> None:
     if page is None:
         page = (globals().get("PAGE") or globals().get("page")
                 or globals().get("_page"))
+
+    def _run_en_ui(fn, esperar: bool = False) -> None:
+        if threading.current_thread() is threading.main_thread():
+            try:
+                fn()
+            except Exception as ex_ui:
+                _log_ui_error("enviar_clip_a_cola", ex_ui)
+            return
+        dispatch = globals().get("_DISPATCH_UI")
+        if not callable(dispatch):
+            return
+        if not esperar:
+            dispatch(fn)
+            return
+        ev = threading.Event()
+        def _envuelto() -> None:
+            try:
+                fn()
+            finally:
+                ev.set()
+        if dispatch(_envuelto) is not False:
+            ev.wait(timeout=1.5)
+
     carpeta = Path(carpeta)
     origen_base = BASE_DIR / "Clips_Listos"
     destino_base = BASE_DIR / "Clips_Para_Publicar"
@@ -288,7 +378,7 @@ def enviar_clip_a_cola(carpeta, page=None) -> None:
         # Liberar el reproductor de la Galería si está usando este archivo.
         player_host = globals().get("PLAYER_HOST")
         if TIENE_VIDEO and player_host is not None and page is not None:
-            try:
+            def _liberar_player() -> None:
                 contenido = getattr(player_host, "content", None)
                 if isinstance(contenido, Video):
                     player_ref = contenido
@@ -301,9 +391,9 @@ def enviar_clip_a_cola(carpeta, page=None) -> None:
                         page.run_task(_pausar_video_async, player_ref)
                     except Exception:
                         pass
-                    time.sleep(0.2)
-            except Exception:
-                pass
+
+            _run_en_ui(_liberar_player, esperar=True)
+            time.sleep(0.2)
 
         dest = destino_base / rel
         if dest.exists():
@@ -347,39 +437,34 @@ def enviar_clip_a_cola(carpeta, page=None) -> None:
         else:
             raise FileNotFoundError(f"Clip no encontrado: {carpeta}")
 
-        # Refrescar grilla de Galería y Cola de clips.
-        for cb_name in ("CARGAR_GALERIA", "CARGAR_COLA"):
-            cb = globals().get(cb_name)
-            if callable(cb):
+        # Refrescar grilla de Galería, Cola y feedback visual en hilo principal.
+        def _ui_ok() -> None:
+            for cb_name in ("CARGAR_GALERIA", "CARGAR_COLA"):
+                cb = globals().get(cb_name)
+                if callable(cb):
+                    try:
+                        cb()
+                    except Exception:
+                        pass
+            if page is not None:
+                mostrar_toast("Clip enviado a la cola de publicación", page=page)
                 try:
-                    cb()
+                    page.update()
                 except Exception:
                     pass
 
-        # Feedback visual.
-        if page is not None:
-            try:
-                snack = ft.SnackBar(ft.Text("Clip enviado a la cola de publicación"))
-                page.snack_bar = snack
-                page.open(snack)
-            except Exception:
-                pass
-            try:
-                page.update()
-            except Exception:
-                pass
+        _run_en_ui(_ui_ok)
     except Exception as ex:
+        msg_err = str(ex)
         if page is not None:
-            try:
-                snack = ft.SnackBar(ft.Text(str(ex)), bgcolor=ft.Colors.RED)
-                page.snack_bar = snack
-                page.open(snack)
-            except Exception:
-                pass
-            try:
-                page.update()
-            except Exception:
-                pass
+            def _ui_err() -> None:
+                mostrar_toast(msg_err, tipo="error", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _run_en_ui(_ui_err)
 
 
 def _resolver_motor_exe() -> Path | None:
@@ -424,9 +509,7 @@ def comando_publicador(*args: str) -> list[str]:
             try:
                 page = globals().get("_PAGE")
                 if page is not None:
-                    snack = ft.SnackBar(ft.Text(msg), bgcolor=RED)
-                    page.snack_bar = snack
-                    page.open(snack)
+                    mostrar_toast(msg, tipo="error", page=page)
             except Exception:
                 pass
             return []
@@ -451,9 +534,7 @@ def comando_logger() -> list[str]:
             try:
                 page = globals().get("_PAGE")
                 if page is not None:
-                    snack = ft.SnackBar(ft.Text(msg), bgcolor=RED)
-                    page.snack_bar = snack
-                    page.open(snack)
+                    mostrar_toast(msg, tipo="error", page=page)
             except Exception:
                 pass
             return []
@@ -1144,6 +1225,7 @@ def _ubicar_binario_edicion(nombre: str) -> str:
 
 
 _DURACION_VIDEO_CACHE: dict[tuple[str, float], float] = {}
+_DURACION_VIDEO_CACHE_LOCK = threading.Lock()
 
 
 def _obtener_duracion_video_edicion(video_path, ffprobe_bin=None) -> float:
@@ -1153,8 +1235,9 @@ def _obtener_duracion_video_edicion(video_path, ffprobe_bin=None) -> float:
     try:
         if video_path.exists():
             cache_key = (str(video_path), float(video_path.stat().st_mtime))
-            if cache_key in _DURACION_VIDEO_CACHE:
-                return _DURACION_VIDEO_CACHE[cache_key]
+            with _DURACION_VIDEO_CACHE_LOCK:
+                if cache_key in _DURACION_VIDEO_CACHE:
+                    return _DURACION_VIDEO_CACHE[cache_key]
     except Exception:
         cache_key = None
     if ffprobe_bin is None:
@@ -1173,7 +1256,8 @@ def _obtener_duracion_video_edicion(video_path, ffprobe_bin=None) -> float:
             if txt:
                 dur = float(txt)
                 if cache_key is not None:
-                    _DURACION_VIDEO_CACHE[cache_key] = dur
+                    with _DURACION_VIDEO_CACHE_LOCK:
+                        _DURACION_VIDEO_CACHE[cache_key] = dur
                 return dur
     except Exception:
         pass
@@ -1841,13 +1925,13 @@ def seleccionar_archivo_nativo_windows(filtro=None):
                 ("dwReserved", ctypes.c_uint),
                 ("FlagsEx", ctypes.c_uint),
             ]
-        buf = ctypes.create_unicode_buffer(260)
+        buf = ctypes.create_unicode_buffer(4096)
         ofn = OPENFILENAMEW()
         ofn.lStructSize = ctypes.sizeof(OPENFILENAMEW)
         ofn.lpstrFilter = filtro
         ofn.lpstrFile = ctypes.cast(buf, ctypes.c_wchar_p)
-        ofn.nMaxFile = 260
-        ofn.Flags = 0x00080000 | 0x00001000  # OFN_EXPLORER | OFN_FILEMUSTEXIST
+        ofn.nMaxFile = 4096
+        ofn.Flags = 0x00080000 | 0x00001000 | 0x00000008  # OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR
         if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)):
             return buf.value
     except Exception:
@@ -2870,22 +2954,15 @@ def main(page: ft.Page) -> None:
         pass
     cola_logs: queue.Queue[str] = queue.Queue()
     estado = {"logger": None, "procesando": False}
+    detener_bg_ev = threading.Event()
+    _cleanups_cierre: list = []
 
-    async def _ejecutar_en_principal(fn, *args, **kwargs):
-        try:
-            fn(*args, **kwargs)
-        except Exception:
-            pass
+    def _registrar_cleanup(fn) -> None:
+        if callable(fn):
+            _cleanups_cierre.append(fn)
 
-    def _dispatch_ui(fn, *args, **kwargs):
-        """Encola una actualización de UI para ejecutarla en el hilo principal."""
-        try:
-            page.run_task(_ejecutar_en_principal, fn, *args, **kwargs)
-        except Exception:
-            try:
-                fn(*args, **kwargs)
-            except Exception:
-                pass
+    _dispatch_ui = _crear_dispatch_ui(page)
+    globals()["_DISPATCH_UI"] = _dispatch_ui
 
     def log(mensaje: str) -> None:
         cola_logs.put(mensaje)
@@ -2968,6 +3045,8 @@ def main(page: ft.Page) -> None:
             "idx_publicador": 2,
             "clips_dir_fn": _clips_dir,
             "cargar_galeria_fn": lambda: cargar_galeria(),
+            "detener_bg_ev": detener_bg_ev,
+            "registrar_cleanup_fn": _registrar_cleanup,
         }
     )
     vista_procesar = _proc_ui["vista"]
@@ -3015,6 +3094,8 @@ def main(page: ft.Page) -> None:
             "es_vista_activa_fn": lambda: _vista_activa_idx["idx"] == 1,
             "guardar_config": guardar_config,
             "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
+            "detener_bg_ev": detener_bg_ev,
+            "registrar_cleanup_fn": _registrar_cleanup,
         }
     )
     vista_galeria = _gal_ui["vista"]
@@ -3075,6 +3156,8 @@ def main(page: ft.Page) -> None:
             "cola_dir_fn": _cola_dir,
             "registro_path_fn": _registro_path,
             "chip_proxima_pub": chip_proxima_pub,
+            "detener_bg_ev": detener_bg_ev,
+            "registrar_cleanup_fn": _registrar_cleanup,
         }
     )
     vista_publicador = _pub_ui["vista"]
@@ -3119,6 +3202,8 @@ def main(page: ft.Page) -> None:
             ),
             "aplicar_perfil_fn": lambda pid, persistir=False: _aplicar_perfil_header(pid, persistir),
             "mostrar_guia_rapida_fn": lambda: (mostrar_guia_rapida(), ir_a(IDX_PROCESAR)),
+            "detener_bg_ev": detener_bg_ev,
+            "registrar_cleanup_fn": _registrar_cleanup,
         }
     )
     vista_config = _cfg_ui["vista"]
@@ -3310,14 +3395,7 @@ def main(page: ft.Page) -> None:
                         script_actual = str(Path(__file__).resolve())
                         linea_start = f'start "" /D "{BASE_DIR}" "{sys.executable}" "{script_actual}"\r\n'
                     bat_path = Path(tempfile.gettempdir()) / f"kiraclips_restart_{pid_actual}.bat"
-                    bat_contenido = (
-                        "@echo off\r\n"
-                        "timeout /t 1 /nobreak >nul\r\n"
-                        f"taskkill /F /PID {pid_actual} /T >nul 2>&1\r\n"
-                        "taskkill /F /IM flet.exe /T >nul 2>&1\r\n"
-                        + linea_start
-                        + 'del "%~f0" >nul 2>&1\r\n'
-                    )
+                    bat_contenido = _construir_bat_reinicio(pid_actual, linea_start)
                     bat_path.write_text(bat_contenido, encoding="mbcs", errors="replace")
                     flags_re = SIN_VENTANA | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                     subprocess.Popen(
@@ -3729,6 +3807,7 @@ def main(page: ft.Page) -> None:
         except Exception:
             pass
     page.run_task(bombear_logs)
+    _monitor_updates = None
     if updater:
         _intervalo_upd = float(
             os.environ.get("UPDATER_POLL_S")
@@ -3743,6 +3822,63 @@ def main(page: ft.Page) -> None:
             intervalo_s=_intervalo_upd,
         )
         _monitor_updates.iniciar()
+
+    _cleanup_done = {"ok": False}
+
+    def _limpiar_recursos_cierre(_e=None) -> None:
+        if _cleanup_done["ok"]:
+            return
+        _cleanup_done["ok"] = True
+        detener_bg_ev.set()
+        for fn_c in list(_cleanups_cierre):
+            try:
+                fn_c()
+            except Exception:
+                pass
+        if _monitor_updates is not None and hasattr(_monitor_updates, "detener"):
+            try:
+                _monitor_updates.detener()
+            except Exception:
+                pass
+        for proc_ref in (estado.get("logger"), estado_pub.get("proceso")):
+            if proc_ref is not None:
+                try:
+                    proc_ref.terminate()
+                except Exception:
+                    pass
+
+    prev_on_disconnect = getattr(page, "on_disconnect", None)
+
+    def _on_page_disconnect(e=None) -> None:
+        _limpiar_recursos_cierre(e)
+        if callable(prev_on_disconnect):
+            try:
+                prev_on_disconnect(e)
+            except Exception:
+                pass
+
+    page.on_disconnect = _on_page_disconnect
+    win_obj = getattr(page, "window", None)
+    if win_obj is not None:
+        prev_win_ev = getattr(win_obj, "on_event", None)
+
+        def _on_win_event(e=None) -> None:
+            if getattr(e, "data", None) == "close":
+                _limpiar_recursos_cierre(e)
+            if callable(prev_win_ev):
+                try:
+                    prev_win_ev(e)
+                except Exception:
+                    pass
+
+        try:
+            win_obj.on_event = _on_win_event
+        except Exception:
+            pass
+    try:
+        page._kira_cleanup = _limpiar_recursos_cierre
+    except Exception:
+        pass
 
 
 def __getattr__(name: str):
@@ -3780,19 +3916,21 @@ def notificar_escritorio(titulo: str, mensaje: str) -> None:
         return
     except Exception:
         pass
-    # PowerShell toast nativo
+    # PowerShell toast nativo en hilo daemon para no bloquear la UI
+    ps = _construir_ps_toast(titulo, mensaje)
+
+    def _lanzar_toast_ps() -> None:
+        try:
+            subprocess.run(
+                ["powershell", "-NoProfile", "-Command", ps],
+                creationflags=SIN_VENTANA,
+                timeout=10,
+            )
+        except Exception:
+            pass
+
     try:
-        import subprocess
-        ps = (
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null;"
-            "$xml = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02);"
-            "$texts = $xml.GetElementsByTagName('text');"
-            f"$texts[0].AppendChild($xml.CreateTextNode('{titulo}')) | Out-Null;"
-            f"$texts[1].AppendChild($xml.CreateTextNode('{mensaje}')) | Out-Null;"
-            "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Kira Clips').Show($toast)"
-        )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=SIN_VENTANA, timeout=10)
+        threading.Thread(target=_lanzar_toast_ps, daemon=True).start()
     except Exception:
         pass
 

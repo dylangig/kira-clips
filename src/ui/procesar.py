@@ -1095,6 +1095,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
     idx_publicador = ctx.get("idx_publicador", 2)
     clips_dir_fn = ctx.get("clips_dir_fn")
     cargar_galeria_fn = ctx["cargar_galeria_fn"]
+    detener_bg_ev = ctx.get("detener_bg_ev") or threading.Event()
+    _estado_proc_lock = threading.Lock()
 
     # ---------------------------------------------------------- Consola
     placeholder = ft.Container(
@@ -1141,7 +1143,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
         ctrl_consola.reconstruir(page)
 
     async def bombear_logs() -> None:
-        while True:
+        while not detener_bg_ev.is_set():
             hubo_cambio = False
             while not cola_logs.empty():
                 mensaje = cola_logs.get_nowait()
@@ -1285,20 +1287,27 @@ def construir_vista_procesar(ctx: dict) -> dict:
                         log_fn(f"[logger] {linea.rstrip()}")
                 except Exception:
                     pass
-                # Si el proceso terminó inesperadamente, volver el botón a "Iniciar logger".
-                if estado.get("logger") is proceso:
-                    estado["logger"] = None
+                log_fn("[LOGGER] El proceso terminó.")
+
+                def _ui_logger_fin() -> None:
+                    # Si el proceso terminó inesperadamente, volver el botón a "Iniciar logger".
+                    if estado.get("logger") is proceso:
+                        estado["logger"] = None
+                        try:
+                            btn_logger.content = "Iniciar logger"
+                            btn_logger.icon = ft.Icons.PLAY_ARROW
+                            btn_logger.icon_color = "#FFFFFF"
+                            btn_logger.bgcolor = GOLD
+                            btn_logger.color = "#FFFFFF"
+                            refrescar_chip_fn(False)
+                        except Exception:
+                            pass
                     try:
-                        btn_logger.content = "Iniciar logger"
-                        btn_logger.icon = ft.Icons.PLAY_ARROW
-                        btn_logger.icon_color = "#FFFFFF"
-                        btn_logger.bgcolor = GOLD
-                        btn_logger.color = "#FFFFFF"
-                        refrescar_chip_fn(False)
+                        page.update()
                     except Exception:
                         pass
-                log_fn("[LOGGER] El proceso terminó.")
-                dispatch_ui_fn(page.update)
+
+                dispatch_ui_fn(_ui_logger_fin)
 
             threading.Thread(target=leer, daemon=True).start()
         else:
@@ -1354,8 +1363,9 @@ def construir_vista_procesar(ctx: dict) -> dict:
     def _procesar_vod_detectado(vod_path: Path, clave_vod=None) -> bool:
         clave = str(clave_vod if clave_vod is not None else vod_path)
         exitoso = False
-        try:
+        with _estado_proc_lock:
             estado["procesando"] = True
+        try:
             if main_mod is not None:
                 try:
                     main_mod.BASE_DIR = BASE_DIR
@@ -1368,7 +1378,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                 except Exception:
                     carpeta = vod_path.parent if vod_path.is_file() else vod_path
                 log_fn(f"[VOD] VOD estabilizado detectado: {Path(carpeta).name}")
-                dispatch_ui_fn(page.update)
+                dispatch_ui_fn(lambda: (_set_chip_procesando_texto("Procesando...", color=GOLD, visible=True), page.update()))
                 try:
                     main_mod.imprimir_config_efectiva(config)
                 except Exception:
@@ -1394,26 +1404,27 @@ def construir_vista_procesar(ctx: dict) -> dict:
             except Exception:
                 pass
         finally:
-            estado["procesando"] = False
-            try:
-                fallidos = estado_vigilancia.setdefault("fallidos", {})
-                if exitoso:
-                    fallidos.pop(clave, None)
-                else:
-                    fallidos[clave] = time.time()
-            except Exception:
-                pass
-            try:
-                chip_procesando.visible = False
-            except Exception:
-                pass
-            dispatch_ui_fn(page.update)
+            with _estado_proc_lock:
+                estado["procesando"] = False
+                try:
+                    fallidos = estado_vigilancia.setdefault("fallidos", {})
+                    if exitoso:
+                        fallidos.pop(clave, None)
+                    else:
+                        fallidos[clave] = time.time()
+                except Exception:
+                    pass
+            dispatch_ui_fn(lambda: (_set_chip_procesando_texto("Procesando...", color=GOLD, visible=False), page.update()))
         return exitoso
 
     def _vigilar_vods_loop() -> None:
-        estado_vigilancia["activo"] = True
-        while vigilar_switch.value:
-            if not estado.get("procesando", False):
+        while not detener_bg_ev.is_set():
+            with _estado_proc_lock:
+                vig_activo = bool(estado_vigilancia.get("activo", False))
+                esta_procesando = bool(estado.get("procesando", False))
+            if not vig_activo:
+                break
+            if not esta_procesando:
                 try:
                     vods_dir = BASE_DIR / "VODs"
                     listos = []
@@ -1422,29 +1433,32 @@ def construir_vista_procesar(ctx: dict) -> dict:
                             vods_dir, segundos_estabilidad=10,
                             estado_previo=estado_vigilancia["estado_previo"],
                         )
-                    fallidos = estado_vigilancia.setdefault("fallidos", {})
-                    ahora = time.time()
-                    # Purgar cuarentenas vencidas.
-                    for _clave, _ts in list(fallidos.items()):
-                        try:
-                            if ahora - float(_ts) >= COOLDOWN_VOD_FALLIDO_S:
-                                fallidos.pop(_clave, None)
-                        except (TypeError, ValueError):
-                            fallidos.pop(_clave, None)
-                    for vod in listos:
-                        clave = str(vod)
-                        ts = fallidos.get(clave)
-                        if ts is not None:
+                    siguiente = None
+                    with _estado_proc_lock:
+                        fallidos = estado_vigilancia.setdefault("fallidos", {})
+                        ahora = time.time()
+                        # Purgar cuarentenas vencidas.
+                        for _clave, _ts in list(fallidos.items()):
                             try:
-                                if ahora - float(ts) < COOLDOWN_VOD_FALLIDO_S:
-                                    continue  # ya falló: no reintentar en bucle
+                                if ahora - float(_ts) >= COOLDOWN_VOD_FALLIDO_S:
+                                    fallidos.pop(_clave, None)
                             except (TypeError, ValueError):
-                                pass
-                        p_vod = Path(vod)
-                        if p_vod not in estado_vigilancia["cola_pendiente"]:
-                            estado_vigilancia["cola_pendiente"].append(p_vod)
-                    if estado_vigilancia["cola_pendiente"] and not estado.get("procesando", False):
-                        siguiente = estado_vigilancia["cola_pendiente"].pop(0)
+                                fallidos.pop(_clave, None)
+                        for vod in listos:
+                            clave = str(vod)
+                            ts = fallidos.get(clave)
+                            if ts is not None:
+                                try:
+                                    if ahora - float(ts) < COOLDOWN_VOD_FALLIDO_S:
+                                        continue  # ya falló: no reintentar en bucle
+                                except (TypeError, ValueError):
+                                    pass
+                            p_vod = Path(vod)
+                            if p_vod not in estado_vigilancia["cola_pendiente"]:
+                                estado_vigilancia["cola_pendiente"].append(p_vod)
+                        if estado_vigilancia["cola_pendiente"] and not estado.get("procesando", False):
+                            siguiente = estado_vigilancia["cola_pendiente"].pop(0)
+                    if siguiente is not None:
                         threading.Thread(
                             target=_procesar_vod_detectado, args=(siguiente, str(siguiente)), daemon=True
                         ).start()
@@ -1453,19 +1467,27 @@ def construir_vista_procesar(ctx: dict) -> dict:
                         log_fn(f"[AVISO] Vigilancia VODs: {ex}")
                     except Exception:
                         pass
-            try:
-                time.sleep(5)
-            except Exception:
+            if detener_bg_ev.wait(5.0):
                 break
-        estado_vigilancia["activo"] = False
+        with _estado_proc_lock:
+            estado_vigilancia["activo"] = False
 
     def _on_vigilar_change(e=None) -> None:
+        activo = bool(vigilar_switch.value)
         try:
-            config["vigilar_vods"] = bool(vigilar_switch.value)
+            config["vigilar_vods"] = activo
             guardar_config(config)
         except Exception:
             pass
-        if vigilar_switch.value and not estado_vigilancia.get("activo", False):
+        iniciar_loop = False
+        with _estado_proc_lock:
+            if activo:
+                if not estado_vigilancia.get("activo", False):
+                    estado_vigilancia["activo"] = True
+                    iniciar_loop = True
+            else:
+                estado_vigilancia["activo"] = False
+        if iniciar_loop:
             threading.Thread(target=_vigilar_vods_loop, daemon=True).start()
 
     vigilar_switch.on_change = _on_vigilar_change
@@ -1905,10 +1927,11 @@ def construir_vista_procesar(ctx: dict) -> dict:
         abrir_dialogo(dlg_pausa, page)
 
     def _ejecutar_detencion(borrar_clips: bool = False) -> None:
-        if not estado.get("procesando"):
-            return
-        pend_cancelados = _vods_pendientes_cola()
-        estado_vigilancia["cola_pendiente"].clear()
+        with _estado_proc_lock:
+            if not estado.get("procesando"):
+                return
+            pend_cancelados = _vods_pendientes_cola()
+            estado_vigilancia["cola_pendiente"].clear()
         proc_ctrl["cancelado"] = True
         proc_ctrl["borrar_clips"] = bool(borrar_clips)
         _limpiar_flag_pausa()
@@ -2058,9 +2081,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
     )
 
     def lanzar_proceso() -> None:
-        if estado["procesando"]:
-            log_fn("[AVISO] Ya hay un proceso en curso.")
-            return
+        with _estado_proc_lock:
+            if estado["procesando"]:
+                log_fn("[AVISO] Ya hay un proceso en curso.")
+                return
         fuente = (vod_input.value or "").strip()
         if not fuente:
             log_fn("[AVISO] Pegá un link de Twitch o elegí un archivo primero.")
@@ -2123,7 +2147,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
             "cola_total": _contar_vods_en_fuente(fuente),
             "vods_iniciados": 0,
         })
-        estado["procesando"] = True
+        with _estado_proc_lock:
+            estado["procesando"] = True
         _set_chip_procesando_texto("Procesando...", color=GOLD, visible=True)
         btn_procesar.disabled = True
         _actualizar_botones_control(True)
@@ -2149,7 +2174,12 @@ def construir_vista_procesar(ctx: dict) -> dict:
         cronometro_stop = threading.Event()
 
         def cronometro():
-            while estado["procesando"] and not cronometro_stop.is_set():
+            while not cronometro_stop.is_set() and not detener_bg_ev.is_set():
+                with _estado_proc_lock:
+                    en_curso = bool(estado.get("procesando"))
+                if not en_curso:
+                    break
+
                 def _upd(t=crono.formatear()):
                     proc_timer_text.value = t
                     page.update()
@@ -2269,7 +2299,8 @@ def construir_vista_procesar(ctx: dict) -> dict:
                 proc_ctrl["crono"] = None
 
                 def _fin_proceso(rc=returncode, clips=clip_count["n"], fue_cancelado=cancelado, fue_descartado=borrar_clips):
-                    estado["procesando"] = False
+                    with _estado_proc_lock:
+                        estado["procesando"] = False
                     progreso_etapa.clear()
                     progreso_etapa.update(_progreso_vacio())
                     etapa_progress_text.value = ""
@@ -2511,24 +2542,29 @@ def construir_vista_procesar(ctx: dict) -> dict:
             pass
 
         def _worker() -> None:
+            ideas: list[str] = []
             try:
-                ideas = []
                 if titulos_ia is not None:
                     try:
                         ideas = titulos_ia.generar_ideas_gancho(base or "clip de LoL", campeon="", cantidad=4)
                     except Exception:
                         ideas = []
-                if asignar_primera and ideas:
-                    campo_txt.value = ideas[0]
                 log_fn("Ideas de gancho: " + " | ".join(ideas))
             except Exception:
                 pass
             finally:
-                try:
-                    btn.disabled = False
-                    page.update()
-                except Exception:
-                    pass
+                def _ui(ideas_snap=list(ideas)):
+                    try:
+                        if asignar_primera and ideas_snap:
+                            campo_txt.value = ideas_snap[0]
+                    finally:
+                        btn.disabled = False
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+
+                dispatch_ui_fn(_ui)
 
         threading.Thread(target=_worker, daemon=True).start()
 

@@ -26,6 +26,7 @@ except Exception as _e:
     print("logger failed:", _e)
     raise SystemExit(1)
 
+import atexit
 import collections
 import json
 import os
@@ -2130,36 +2131,63 @@ class _Tee:
         self.archivo = archivo
         self._buf_archivo = ""
         self._tras_cr = False
+        self._lock = threading.Lock()
+        self._cerrado = False
 
     def write(self, datos):
-        try:
-            self.consola.write(datos)
-            self.consola.flush()
-        except Exception:
-            pass
-        try:
-            texto = str(datos or "").replace("\r\n", "\n")
-            for ch in texto:
-                if ch == "\r":
-                    self._buf_archivo = ""
-                    self._tras_cr = True
-                elif ch == "\n":
-                    if self._buf_archivo or not self._tras_cr:
-                        self.archivo.write(self._buf_archivo + "\n")
-                        self.archivo.flush()
-                    self._buf_archivo = ""
-                    self._tras_cr = False
-                else:
-                    self._buf_archivo += ch
-        except Exception:
-            pass
-
-    def flush(self):
-        for stream in (self.consola, self.archivo):
+        with self._lock:
             try:
-                stream.flush()
+                self.consola.write(datos)
+                self.consola.flush()
             except Exception:
                 pass
+            if self._cerrado or self.archivo is None:
+                return
+            try:
+                texto = str(datos or "").replace("\r\n", "\n")
+                for ch in texto:
+                    if ch == "\r":
+                        self._buf_archivo = ""
+                        self._tras_cr = True
+                    elif ch == "\n":
+                        if self._buf_archivo or not self._tras_cr:
+                            self.archivo.write(self._buf_archivo + "\n")
+                            self.archivo.flush()
+                        self._buf_archivo = ""
+                        self._tras_cr = False
+                    else:
+                        self._buf_archivo += ch
+            except Exception:
+                pass
+
+    def flush(self):
+        with self._lock:
+            for stream in (self.consola, self.archivo):
+                if stream is None:
+                    continue
+                try:
+                    stream.flush()
+                except Exception:
+                    pass
+
+    def close(self):
+        with self._lock:
+            if self._cerrado:
+                return
+            self._cerrado = True
+            if self.archivo is not None:
+                try:
+                    if self._buf_archivo:
+                        self.archivo.write(self._buf_archivo + "\n")
+                        self._buf_archivo = ""
+                    self.archivo.flush()
+                except Exception:
+                    pass
+                try:
+                    self.archivo.close()
+                except Exception:
+                    pass
+                self.archivo = None
 
     def isatty(self):
         try:
@@ -2185,7 +2213,9 @@ def activar_log_archivo() -> None:
     except Exception:
         pass
     consola = sys.stdout or getattr(sys, '__stdout__', None)
-    sys.stdout = _Tee(consola, archivo)
+    tee = _Tee(consola, archivo)
+    sys.stdout = tee
+    atexit.register(tee.close)
 
 
 # ------------------------------------------------------------------ Propagación de constantes de rutas en runtime

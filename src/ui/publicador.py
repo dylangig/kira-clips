@@ -177,6 +177,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
     _cola_dir = ctx["cola_dir_fn"]
     _registro_path = ctx["registro_path_fn"]
     chip_proxima_pub = ctx["chip_proxima_pub"]
+    detener_bg_ev = ctx.get("detener_bg_ev") or threading.Event()
 
     def _on_pub_range_change(e=None) -> None:
         try:
@@ -1612,21 +1613,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
             threading.Thread(target=_refrescar_portada_desde_gancho_worker, daemon=True).start()
         actualizar_contador_pub()
-        try:
-            vp = _video_path_pub(clip)
-            dur = _obtener_duracion_video_edicion(vp)
-            pub_duracion.value = f"Duración: {dur:.1f} s"
-            pub_range_slider.min = 0
-            pub_range_slider.max = dur if dur > 0 else 1
-            pub_range_slider.start_value = 0
-            pub_range_slider.end_value = dur if dur > 0 else 1
-            pub_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
-            pub_inicio_lbl.value = "Inicio: 00:00.0"
-            pub_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
-            pub_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
-            pub_range_slider._prev = (0.0, float(dur))
-        except Exception:
-            pub_duracion.value = ""
+        pub_duracion.value = ""
         _actualizar_restaurar_pub()
         page.update()
 
@@ -3449,15 +3436,20 @@ def construir_vista_publicador(ctx: dict) -> dict:
         _timer_cupo_estado["iniciado"] = True
 
         def _tick() -> None:
-            while True:
-                time.sleep(1.0)
+            while not detener_bg_ev.is_set():
+                if detener_bg_ev.wait(1.0):
+                    break
                 try:
                     def _ui_tick() -> None:
+                        if detener_bg_ev.is_set():
+                            return
                         cambio_dia = _actualizar_timer_cupo(solo_texto=True)
                         if cambio_dia:
                             refrescar_estado_plataformas()
                             page.update()
-                    _dispatch_ui(_ui_tick)
+                    ok_disp = _dispatch_ui(_ui_tick)
+                    if ok_disp is False:
+                        break
                 except Exception:
                     break
 
@@ -3517,6 +3509,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         "lista_cola": lista_cola,
         "pub_plataformas": pub_plataformas,
         "aplicar_cadencia_publicador": aplicar_cadencia_publicador,
+        "detener_timer_cupo": detener_bg_ev.set,
+        "detener_bg_ev": detener_bg_ev,
     }
 
 

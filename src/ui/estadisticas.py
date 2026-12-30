@@ -613,7 +613,7 @@ def construir_vista_estadisticas(
                 ofn.lpstrFile = ctypes.cast(buf, ctypes.c_wchar_p)
                 ofn.nMaxFile = 4096
                 ofn.lpstrTitle = "Elegí el archivo de estadísticas de TikTok o YouTube"
-                ofn.Flags = 0x00080000 | 0x00001000
+                ofn.Flags = 0x00080000 | 0x00001000 | 0x00000008  # OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR
                 if ctypes.windll.comdlg32.GetOpenFileNameW(ctypes.byref(ofn)) and buf.value:
                     return [buf.value]
                 return []

@@ -6,9 +6,11 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -108,6 +110,62 @@ def construir_vista_galeria(ctx: dict) -> dict:
     _extraer_campeon_clip_galeria = ctx["extraer_campeon_clip_galeria"]
     _formatear_clip_legible = ctx["formatear_clip_legible"]
     _es_vista_activa = ctx.get("es_vista_activa_fn")
+    registrar_cleanup_fn = ctx.get("registrar_cleanup_fn")
+
+    _thumb_lock = threading.Lock()
+    _thumb_state: dict[str, Any] = {"pool": None, "cerrado": False}
+
+    def _submit_thumb(fn) -> None:
+        with _thumb_lock:
+            if _thumb_state["cerrado"]:
+                return
+            if _thumb_state["pool"] is None:
+                _thumb_state["pool"] = ThreadPoolExecutor(max_workers=2, thread_name_prefix="kira_thumb")
+            pool = _thumb_state["pool"]
+        try:
+            pool.submit(fn)
+        except Exception:
+            pass
+
+    _seek_timer_lock = threading.Lock()
+    _seek_timer_state: dict[str, Any] = {"timer": None}
+
+    def _cancelar_seek_timer() -> None:
+        with _seek_timer_lock:
+            tm = _seek_timer_state.get("timer")
+            _seek_timer_state["timer"] = None
+        if tm is not None:
+            try:
+                tm.cancel()
+            except Exception:
+                pass
+
+    def _cerrar_recursos_galeria() -> None:
+        _cancelar_seek_timer()
+        with _thumb_lock:
+            _thumb_state["cerrado"] = True
+            pool = _thumb_state["pool"]
+            _thumb_state["pool"] = None
+        if pool is not None:
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+
+    if callable(registrar_cleanup_fn):
+        registrar_cleanup_fn(_cerrar_recursos_galeria)
+
+    _edicion_video_state: dict[str, bool] = {"ocupada": False}
+    _botones_edicion_refs: dict[str, Any] = {}
+
+    def _set_edicion_video_ocupada(ocupada: bool) -> None:
+        _edicion_video_state["ocupada"] = bool(ocupada)
+        for _btn in _botones_edicion_refs.values():
+            if _btn is not None:
+                try:
+                    _btn.disabled = bool(ocupada)
+                except Exception:
+                    pass
 
     _gal_focus_state = {"count": 0}
 
@@ -1251,7 +1309,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 bloques_edit.append({"inicio": b["inicio"], "fin": b["fin"], "texto": nuevo_txt, "campeon": camp_val})
                 campeones_linea.append(camp_val)
 
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
         y_centro = int(str(sub_dd_posicion.value or "1340"))
+        es_ritmo_rapido_snap = (str(sub_dd_ritmo.value or "normal").strip().lower() == "rapido")
+        barra_progreso_snap = bool(sub_sw_barra.value)
         estilo_sub_elegido = _estilo_sub_actual()
         cfg_sub = {
             "modo": "burbujas",
@@ -1262,6 +1325,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             "estilo_tarjeta": estilo_sub_elegido["estilo_tarjeta"],
             "color_acento": estilo_sub_elegido["color_acento"],
         }
+        _set_edicion_video_ocupada(True)
         sub_ring.visible = True
         sub_estado_lbl.value = "Generando burbujas PNG y aplicando al video..."
         sub_estado_lbl.color = GOLD
@@ -1301,7 +1365,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     adelanto_ritmo = 0.08
                     dur_clip_s = None
 
-                es_ritmo_rapido = (str(sub_dd_ritmo.value or "normal").strip().lower() == "rapido")
+                es_ritmo_rapido = es_ritmo_rapido_snap
                 bloques_partidos = sa.partir_bloques_para_burbujas(
                     bloques_voz,
                     max_palabras=3 if es_ritmo_rapido else 6,
@@ -1357,7 +1421,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     burbujas=burbujas,
                     y_centro_px=y_centro,
                     ffmpeg_bin=ffmpeg_bin,
-                    barra_progreso=bool(sub_sw_barra.value),
+                    barra_progreso=barra_progreso_snap,
                     color_barra=estilo_sub_elegido["color_acento"],
                 )
 
@@ -1389,6 +1453,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
             def _ui_fin() -> None:
+                _set_edicion_video_ocupada(False)
                 sub_ring.visible = False
                 if err:
                     sub_estado_lbl.value = f"Error: {err[:110]}"
@@ -1413,8 +1478,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
             if callable(_dispatch_ui):
                 _dispatch_ui(_ui_fin)
-            else:
-                _ui_fin()
+            elif sys.stderr is not None:
+                try:
+                    sys.stderr.write("[UI:galeria._aplicar_subtitulos_iconos_click] Sin dispatcher UI; se omitió actualización.\n")
+                except Exception:
+                    pass
 
         threading.Thread(target=_worker_sub, daemon=True).start()
 
@@ -1515,6 +1583,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ),
     )
 
+    btn_aplicar_sub = boton("Aplicar subtítulos al video", icono=ft.Icons.AUTO_FIX_HIGH, primario=True, on_click=_aplicar_subtitulos_iconos_click)
     tarjeta_subtitulos_iconos = tarjeta(
         titulo_seccion("Subtítulos con avatar de campeón", ft.Icons.CLOSED_CAPTION),
         subtitulo("Elegí fuente, estilo, qué campeón habla en cada frase y aplicá para verlo en el clip."),
@@ -1553,7 +1622,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ft.Row(
             [
                 boton("Recargar subtítulos", icono=ft.Icons.DOWNLOAD, on_click=_cargar_srt_clip_editor),
-                boton("Aplicar subtítulos al video", icono=ft.Icons.AUTO_FIX_HIGH, primario=True, on_click=_aplicar_subtitulos_iconos_click),
+                btn_aplicar_sub,
                 sub_ring,
                 ft.Container(content=sub_estado_lbl, expand=True),
             ],
@@ -1729,12 +1798,36 @@ def construir_vista_galeria(ctx: dict) -> dict:
         gal_range_slider._prev = (s, en)
         player = player_host.content if (TIENE_VIDEO) else None
         if isinstance(player, Video):
+            target_s = None
             if moved_start and not moved_end:
-                page.run_task(_seek_player_async, player, s)
+                target_s = s
             elif moved_end and not moved_start:
-                page.run_task(_seek_player_async, player, en)
+                target_s = en
             elif moved_start and moved_end:
-                page.run_task(_seek_player_async, player, s)
+                target_s = s
+            if target_s is not None:
+                def _disparar_seek(p_ref=player, t_s=target_s) -> None:
+                    with _seek_timer_lock:
+                        _seek_timer_state["timer"] = None
+                    def _run_seek() -> None:
+                        try:
+                            if player_host.content is p_ref:
+                                page.run_task(_seek_player_async, p_ref, t_s)
+                        except Exception:
+                            pass
+                    if callable(_dispatch_ui):
+                        _dispatch_ui(_run_seek)
+                tm_seek = threading.Timer(0.25, _disparar_seek)
+                tm_seek.daemon = True
+                with _seek_timer_lock:
+                    prev_tm = _seek_timer_state.get("timer")
+                    _seek_timer_state["timer"] = tm_seek
+                if prev_tm is not None:
+                    try:
+                        prev_tm.cancel()
+                    except Exception:
+                        pass
+                tm_seek.start()
         try:
             page.update()
         except Exception:
@@ -1975,6 +2068,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
             mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
             page.update()
             return
+        contexto_snap = (gal_desc_input.value or "").strip() or (gal_titulo_edit.value or "").strip()
+        titulo_actual_snap = gal_titulo_edit.value or ""
         btn_ganchos.disabled = True
         btn_ganchos.content = "Generando..."
         page.update()
@@ -1982,9 +2077,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         def worker():
             opciones = []
             try:
-                contexto = (gal_desc_input.value or "").strip()
-                if not contexto:
-                    contexto = (gal_titulo_edit.value or "").strip()
+                contexto = contexto_snap
                 campeon = ""
                 jp = Path(carpeta) / "metadata.json"
                 meta_d = {}
@@ -2000,7 +2093,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 if titulos_ia is not None:
                     opciones = titulos_ia.generar_opciones_titulo(
                         contexto,
-                        titulo_actual=gal_titulo_edit.value or "",
+                        titulo_actual=titulo_actual_snap,
                         campeon=campeon,
                         cantidad=3,
                     )
@@ -2048,11 +2141,14 @@ def construir_vista_galeria(ctx: dict) -> dict:
             try:
                 enviar_clip_a_cola_fn(carpeta, page)
             except Exception as ex:
-                log(f"[ERROR] Error enviando a cola: {ex}")
-                try:
-                    page.update()
-                except Exception:
-                    pass
+                msg_err = str(ex)
+                def _ui_err() -> None:
+                    log(f"[ERROR] Error enviando a cola: {msg_err}")
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+                _dispatch_ui(_ui_err)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2191,7 +2287,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                             _dispatch_ui(_swap_ui)
                     except Exception:
                         pass
-                threading.Thread(target=_gen_thumb_bg, daemon=True).start()
+                _submit_thumb(_gen_thumb_bg)
         return ft.Container(
             border_radius=8,
             ink=True,
@@ -2671,6 +2767,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
             log("[AVISO] Seleccioná un clip primero.")
             page.update()
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        _set_edicion_video_ocupada(True)
         # Descargar el reproductor para liberar el archivo en Windows
         _liberar_reproductor_galeria("Recortando clip...")
         try:
@@ -2738,6 +2838,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 _dispatch_ui(_err_gal)
 
             def _fin_gal():
+                _set_edicion_video_ocupada(False)
                 _actualizar_restaurar_gal()
                 try:
                     _actualizar_estado_habilidades_gal(vp.parent)
@@ -2759,6 +2860,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
             log("[AVISO] No hay respaldo original.")
             page.update()
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        _set_edicion_video_ocupada(True)
         # Descargar reproductor y restaurar en worker con espera + reintentos (Windows libmpv lock)
         _liberar_reproductor_galeria("Restaurando original...")
 
@@ -2821,6 +2926,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 err_msg = str(ex)
 
             def _ui_fin_restaurar() -> None:
+                _set_edicion_video_ocupada(False)
                 if err_msg:
                     log(f"[ERROR] Error restaurando: {err_msg}")
                     try:
@@ -3253,8 +3359,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if not carp or _rg_mod is None:
             mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
         pts = _parsear_puntos_edicion()
         foco_gp = _foco_gameplay_actual()
+        intensidad_snap = ed_intensidad_dd.value or "medio"
+        pulso_snap = bool(ed_pulso_sw.value)
+        slowmo_snap = bool(ed_slowmo_sw.value)
+        _set_edicion_video_ocupada(True)
         btn_ed_preview.disabled = True
         btn_ed_generar.disabled = True
         ed_estado_lbl.value = "Generando preview rápido (6–8 s)..."
@@ -3265,14 +3378,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 prev_path = _rg_mod.generar_preview_edicion_clip(
                     carp,
                     puntos_zoom=pts or None,
-                    intensidad=ed_intensidad_dd.value or "medio",
+                    intensidad=intensidad_snap,
                     foco=foco_gp,
-                    pulso_impacto=bool(ed_pulso_sw.value),
-                    slowmo_impacto=bool(ed_slowmo_sw.value),
+                    pulso_impacto=pulso_snap,
+                    slowmo_impacto=slowmo_snap,
                     config=config,
                 )
 
                 def _ok():
+                    _set_edicion_video_ocupada(False)
                     btn_ed_preview.disabled = False
                     btn_ed_generar.disabled = False
                     ed_estado_lbl.value = f"Preview listo: {prev_path.name}"
@@ -3283,6 +3397,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 _dispatch_ui(_ok)
             except Exception as ex:
                 def _err(msg=str(ex)):
+                    _set_edicion_video_ocupada(False)
                     btn_ed_preview.disabled = False
                     btn_ed_generar.disabled = False
                     ed_estado_lbl.value = f"Error preview: {msg}"
@@ -3298,8 +3413,16 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if not carp or _rg_mod is None:
             mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
         pts = _parsear_puntos_edicion()
         foco_gp = _foco_gameplay_actual()
+        intensidad_snap = ed_intensidad_dd.value or "medio"
+        pulso_snap = bool(ed_pulso_sw.value)
+        slowmo_snap = bool(ed_slowmo_sw.value)
+        setup_snap = bool(ed_setup_sw.value)
+        _set_edicion_video_ocupada(True)
         btn_ed_preview.disabled = True
         btn_ed_generar.disabled = True
         ed_estado_lbl.value = "Renderizando versión editada _vN..."
@@ -3310,16 +3433,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 nueva_carp = _rg_mod.generar_version_editada_clip(
                     carp,
                     puntos_zoom=pts or None,
-                    intensidad=ed_intensidad_dd.value or "medio",
+                    intensidad=intensidad_snap,
                     foco=foco_gp,
-                    pulso_impacto=bool(ed_pulso_sw.value),
-                    slowmo_impacto=bool(ed_slowmo_sw.value),
-                    acelerar_setup=bool(ed_setup_sw.value),
+                    pulso_impacto=pulso_snap,
+                    slowmo_impacto=slowmo_snap,
+                    acelerar_setup=setup_snap,
                     aplicar_overlays=True,
                     config=config,
                 )
 
                 def _ok():
+                    _set_edicion_video_ocupada(False)
                     btn_ed_preview.disabled = False
                     btn_ed_generar.disabled = False
                     ed_estado_lbl.value = f"Versión generada: {nueva_carp.name}"
@@ -3331,6 +3455,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 _dispatch_ui(_ok)
             except Exception as ex:
                 def _err(msg=str(ex)):
+                    _set_edicion_video_ocupada(False)
                     btn_ed_preview.disabled = False
                     btn_ed_generar.disabled = False
                     ed_estado_lbl.value = f"Error generando versión: {msg}"
@@ -3672,6 +3797,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
         vod_nom = clave_p.split(" / ", 1)[0] if " / " in clave_p else ""
         nom_base = f"Montaje_{v_filtro or clave_p.split(' / ')[-1]}"
 
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        mostrar_contador_snap = bool(comp_contador_sw.value)
+        _set_edicion_video_ocupada(True)
         btn_comp_generar.disabled = True
         comp_estado_lbl.value = f"Compilando montaje ({len(segs_snap)} segmentos)..."
         page.update()
@@ -3683,7 +3813,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     nombre_montaje=nom_base,
                     gancho_texto=gancho_v or None,
                     cta_texto=cta_v or None,
-                    mostrar_contador=bool(comp_contador_sw.value),
+                    mostrar_contador=mostrar_contador_snap,
                     aplicar_overlays=True,
                     config=config,
                     clips_dir=_clips_dir(),
@@ -3692,6 +3822,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 )
 
                 def _ok():
+                    _set_edicion_video_ocupada(False)
                     btn_comp_generar.disabled = False
                     comp_estado_lbl.value = f"Montaje creado: {out_dir.name}"
                     cargar_galeria()
@@ -3702,6 +3833,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 _dispatch_ui(_ok)
             except Exception as ex:
                 def _err(msg=str(ex)):
+                    _set_edicion_video_ocupada(False)
                     btn_comp_generar.disabled = False
                     comp_estado_lbl.value = f"Error compilando: {msg}"
                     mostrar_toast(f"Error compilando montaje: {msg}", tipo="error", page=page)
@@ -4093,6 +4225,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if vp is None:
             mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        _set_edicion_video_ocupada(True)
         lbl_audio_gritos.value = "Limitando picos de audio (sin re-codificar video)..."
         lbl_audio_gritos.color = GOLD
         _liberar_reproductor_galeria("Limitando audio...")
@@ -4108,6 +4244,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 err = str(ex)
 
             def _ui() -> None:
+                _set_edicion_video_ocupada(False)
                 if err:
                     lbl_audio_gritos.value = f"Error: {err[:80]}"
                     lbl_audio_gritos.color = RED
@@ -4130,6 +4267,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if vp is None:
             mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        _set_edicion_video_ocupada(True)
         ini_w = max(0.0, float(_gritos_state.get("primer_pico_s") or 0.0) - 0.6)
         out_w = vp.with_name(f"{vp.stem}_volwarn.tmp.mp4")
         lbl_audio_gritos.value = f"Quemando warning 'BAJÁ EL VOLUMEN' en {ini_w:.1f}s..."
@@ -4170,6 +4311,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     pass
 
             def _ui() -> None:
+                _set_edicion_video_ocupada(False)
                 if err:
                     lbl_audio_gritos.value = f"Error: {err[:80]}"
                     lbl_audio_gritos.color = RED
@@ -4409,6 +4551,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 mostrar_toast("No quedó ningún cast tildado para aplicar.", tipo="error", page=page)
                 return
 
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
+        _set_edicion_video_ocupada(True)
         _set_botones_hab_disabled(True)
         lbl_hab_estado.value = "Detectando y aplicando habilidades..."
         lbl_hab_estado.color = GOLD
@@ -4486,6 +4632,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 err = str(ex)
 
             def _ui() -> None:
+                _set_edicion_video_ocupada(False)
                 _set_botones_hab_disabled(False)
                 _recargar_video_player_galeria(vp)
                 if err:
@@ -4513,7 +4660,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if vp is None:
             mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
             return
+        if _edicion_video_state.get("ocupada"):
+            mostrar_toast("Hay otra edición de video en curso. Esperá a que termine.", tipo="error", page=page)
+            return
         carpeta_p = vp.parent
+        _set_edicion_video_ocupada(True)
         _set_botones_hab_disabled(True)
         lbl_hab_estado.value = "Quitando habilidades..."
         lbl_hab_estado.color = GOLD
@@ -4529,6 +4680,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 res_q = {"quitado": False, "error": str(ex)}
 
             def _ui() -> None:
+                _set_edicion_video_ocupada(False)
                 _set_botones_hab_disabled(False)
                 _recargar_video_player_galeria(vp)
                 if res_q.get("quitado"):
@@ -4598,6 +4750,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ),
     )
 
+    btn_limitar_picos = boton("Limitar picos", icono=ft.Icons.EQUALIZER, on_click=_limitar_picos_click)
+    btn_quemar_warning = boton("Aviso 'Bajá el vol'", icono=ft.Icons.WARNING_AMBER, on_click=_quemar_warning_click)
     audio_gritos_colapsable = ft.Container(
         bgcolor=SURFACE_ALT,
         border=ft.Border.all(1, BORDER),
@@ -4617,8 +4771,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         ft.Row(
                             [
                                 boton("Detectar gritos", icono=ft.Icons.VOLUME_UP, on_click=_detectar_gritos_click),
-                                boton("Limitar picos", icono=ft.Icons.EQUALIZER, on_click=_limitar_picos_click),
-                                boton("Aviso 'Bajá el vol'", icono=ft.Icons.WARNING_AMBER, on_click=_quemar_warning_click),
+                                btn_limitar_picos,
+                                btn_quemar_warning,
                             ],
                             spacing=8,
                             wrap=True,
@@ -4811,6 +4965,22 @@ def construir_vista_galeria(ctx: dict) -> dict:
             expand=True,
         ),
     )
+
+    _botones_edicion_refs.update({
+        "sub": btn_aplicar_sub,
+        "recortar": btn_recortar_gal,
+        "restaurar": btn_restaurar_gal,
+        "sugerir": btn_sugerir_gal,
+        "ed_preview": btn_ed_preview,
+        "ed_generar": btn_ed_generar,
+        "comp_generar": btn_comp_generar,
+        "limitar_picos": btn_limitar_picos,
+        "quemar_warning": btn_quemar_warning,
+        "detectar_hab": btn_detectar_hab,
+        "aplicar_hab": btn_aplicar_hab,
+        "quitar_hab": btn_quitar_hab,
+        "elegir_vod_hab": btn_elegir_vod_hab,
+    })
 
     vista_galeria = ft.Row([panel_lista, panel_reproductor], expand=True, spacing=0)
     _vincular_foco_arbol_gal(vista_galeria)

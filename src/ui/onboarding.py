@@ -71,24 +71,33 @@ def abrir_asistente_bienvenida(
     """Abre el modal interactivo de bienvenida de 3 pasos (Juego -> API key gratis -> Estilo)."""
     import render_graficos as rg
 
-    def _run_ui(fn: Callable[[], Any]) -> None:
-        if callable(dispatch_ui_fn):
+    def _log_ui_err(ctx_lbl: str, exc: BaseException) -> None:
+        if sys.stderr is not None:
             try:
-                dispatch_ui_fn(fn)
-                return
+                sys.stderr.write(f"[UI:{ctx_lbl}] {type(exc).__name__}: {exc}\n")
+                sys.stderr.flush()
             except Exception:
                 pass
+
+    def _run_ui(fn: Callable[[], Any]) -> bool:
+        if callable(dispatch_ui_fn):
+            try:
+                res = dispatch_ui_fn(fn)
+                return True if res is None else bool(res)
+            except Exception as ex:
+                _log_ui_err("onboarding.dispatch_ui_fn", ex)
+                return False
         try:
             async def _coro():
-                fn()
+                try:
+                    fn()
+                except Exception as ex_c:
+                    _log_ui_err("onboarding._coro", ex_c)
             page.run_task(_coro)
-            return
-        except Exception:
-            pass
-        try:
-            fn()
-        except Exception:
-            pass
+            return True
+        except Exception as ex:
+            _log_ui_err("onboarding.run_task", ex)
+            return False
 
     estado_w: dict[str, Any] = {
         "paso": 0,
