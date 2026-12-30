@@ -31,6 +31,7 @@ a = Analysis(
         'generador_portada',
         'titulos_ia',
         'banco_estilo',
+        'prompts_copy',
         'radar_camara',
         'subtitulos_ass',
         'compilador',

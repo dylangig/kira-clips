@@ -904,7 +904,7 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
             corte.get('gancho_overlay') or corte.get('texto_portada') or existente.get('gancho_overlay') or ''
         ).strip()
         cta_ov = str(
-            corte.get('cta_overlay') or corte.get('cta') or existente.get('cta_overlay') or ''
+            corte.get('cta_overlay') or corte.get('cta') or corte.get('cta_cierre') or existente.get('cta_overlay') or ''
         ).strip()
         momentos_rel: list[float] | None = None
         raw_moms = corte.get('momentos')
@@ -1347,7 +1347,7 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
     try:
         if quemar_gancho:
             res_h = generar_overlay_png(
-                gancho, hook_png, gameplay_y=min(gameplay_y, 620), estilo="gancho"
+                gancho, hook_png, gameplay_y=min(gameplay_y, 760), estilo="gancho"
             )
             if not res_h or not hook_png.exists():
                 quemar_gancho = False
@@ -1987,7 +1987,7 @@ def procesar_vod(entry: dict) -> list:
                         )
                     except Exception:
                         gancho_auto = ''
-                cta_auto = str(corte_final.get('cta_overlay') or corte_final.get('cta') or '').strip()
+                cta_auto = str(corte_final.get('cta_overlay') or corte_final.get('cta') or corte_final.get('cta_cierre') or '').strip()
                 if not cta_auto and isinstance(cfg_ov, dict):
                     for _k_cta in ('cta_overlay', 'cta_cierre', 'cta_default'):
                         _v_cta = cfg_ov.get(_k_cta)

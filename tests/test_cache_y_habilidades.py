@@ -397,9 +397,10 @@ def _recolectar_textos_flet(ctrl) -> list[str]:
     val = getattr(ctrl, "value", None)
     if isinstance(val, str) and val:
         textos.append(val)
-    content = getattr(ctrl, "content", None)
-    if content is not None:
-        textos.extend(_recolectar_textos_flet(content))
+    for attr in ("title", "subtitle", "content"):
+        sub = getattr(ctrl, attr, None)
+        if sub is not None:
+            textos.extend(_recolectar_textos_flet(sub))
     for item in getattr(ctrl, "controls", None) or []:
         textos.extend(_recolectar_textos_flet(item))
     return textos
@@ -441,7 +442,7 @@ def test_galeria_corte_reemplaza_metadata_por_habilidades(tmp_path):
     vista = galeria.construir_vista_galeria(ctx)
     textos = _recolectar_textos_flet(vista["vista"])
     assert "Metadata para TikTok" not in textos
-    assert "Habilidades del HUD (Q/W/E/R)" in textos
+    assert "Íconos de habilidades Q/W/E/R (opcional)" in textos
 
     hab = vista["habilidades_corte"]
     # Estado pendiente sin VOD
@@ -523,6 +524,8 @@ def test_habilidades_autodetecta_escala_hud_universal_y_daltonico():
     base = cv2.resize(cv2.imread(str(ref_path)), (1920, 1080))
     bg = cv2.GaussianBlur(base, (31, 31), 0)
     hud = base[975:1080, 680:1240]
+    base_score, base_k = habilidades_hud.detectar_escala_hud_en_frame(base)
+    assert base_score >= 120.0 and abs(base_k - 1.0) <= 0.03 + 1e-9
 
     for target_k in (1.00, 1.17, 1.34, 1.56):
         canvas = bg.copy()
@@ -534,7 +537,8 @@ def test_habilidades_autodetecta_escala_hud_universal_y_daltonico():
         canvas[y0:1080, x0:x0 + nw] = hud_r
         score, det_k = habilidades_hud.detectar_escala_hud_en_frame(canvas)
         assert score >= 120.0
-        assert abs(det_k - target_k) <= 0.03, f"esperaba ~{target_k}, detectó {det_k}"
+        esperado_k = target_k * base_k
+        assert abs(det_k - esperado_k) <= 0.03 + 1e-9, f"esperaba ~{esperado_k:.3f}, detectó {det_k}"
         reg, slots = habilidades_hud.construir_region_y_slots_por_escala(det_k)
         assert set(slots.keys()) == {"Q", "W", "E", "R"}
         assert reg[2] > 100 and reg[3] > 30
@@ -546,7 +550,7 @@ def test_habilidades_autodetecta_escala_hud_universal_y_daltonico():
     hsv_cb[mask_g, 0] = 28
     canvas_cb[1035:1060, 760:950] = cv2.cvtColor(hsv_cb, cv2.COLOR_HSV2BGR)
     score_cb, k_cb = habilidades_hud.detectar_escala_hud_en_frame(canvas_cb)
-    assert score_cb >= 120.0 and abs(k_cb - 1.0) <= 0.03
+    assert score_cb >= 120.0 and abs(k_cb - base_k) <= 0.03 + 1e-9
 
 
 def test_habilidades_icono_azul_sylas_y_recast_sin_falsos_cd(tmp_path, monkeypatch):

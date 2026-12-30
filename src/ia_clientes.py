@@ -17,6 +17,10 @@ try:
     import banco_estilo
 except Exception:
     banco_estilo = None
+try:
+    import prompts_copy as _prompts_copy
+except Exception:
+    _prompts_copy = None
 from config_utils import (
     BASE_DIR,
     CACHE_DIR,
@@ -1411,49 +1415,42 @@ def analizar_jugada_vision_unificada(
             return corte
 
     if respuesta is None:
-        ejemplos_g_txt = "'ulteo con wukong a 4 personas', 'zaahen vs malphite', 'tiro tp para flanquear y pasa esto'"
-        ejemplos_c_txt = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
+        estilo_canal_txt = ""
         if banco_estilo is not None:
             try:
-                _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=5, n_ctas=6)
+                _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=4, n_ctas=4)
+                partes_ej = []
                 if _ej.get("ganchos"):
-                    ejemplos_g_txt = ", ".join(repr(x) for x in _ej["ganchos"])
+                    partes_ej.append("Ganchos canal: " + ", ".join(repr(x) for x in _ej["ganchos"]))
                 if _ej.get("ctas"):
-                    ejemplos_c_txt = ", ".join(repr(x) for x in _ej["ctas"])
+                    partes_ej.append("CTAs canal: " + ", ".join(repr(x) for x in _ej["ctas"]))
+                if partes_ej:
+                    estilo_canal_txt = "\nReferencia tono del canal (no copiar literal): " + " | ".join(partes_ej)
             except Exception:
                 pass
 
-        prompt = (
-            "Sos un editor experto de TikTok/Shorts de League of Legends (elo Master/Challenger LAS, español rioplatense natural).\n"
-            f"La grilla muestra {len(tiempos)} cuadros numerados #0..#{len(tiempos) - 1} tomados cada 2 segundos "
-            f"(de +0s a +{round(tiempos[-1] - win_ini, 0):.0f}s).\n"
-            f"Datos de contexto: Campeón={champ} | Evento={tipo_ev}"
-            + (f" | Rivales={', '.join(victimas[:3])}" if victimas else "")
-            + f" | Kills/eventos entre +{rel_ini_ev}s y +{rel_fin_ev}s."
-            + (f"\nVoz del streamer: {dialogo_txt}" if dialogo_txt else "")
-            + "\n\nAnalizá VISUALMENTE los cuadros y devolvé ÚNICAMENTE un JSON válido con estas claves:\n"
-            "1. `frame_inicio` (int): cuadro donde arranca realmente el engage, el setup, el TP o el tradeo previo "
-            "(retrocedé los frames necesarios para que se entienda la jugada completa, sin dejar caminata vacía de base).\n"
-            "2. `frame_fin` (int): cuadro donde termina la pelea, el escape o la reacción final (sin cortar el desenlace, "
-            "evitando backeo largo o tienda).\n"
-            "3. `score_visual` (float 1.0 a 10.0): puntuá SOLO por lo que ves en pantalla:\n"
-            "   - 8.5-10.0: outplay mecánico 1v1/1v2, sobrevivir con poca vida, ulti a 3-4 personas, dive limpio o robo real peleado.\n"
-            "   - 6.5-8.4: buena kill, tradeo claro o teamfight entretenida.\n"
-            "   - 1.0-6.0: kill rutinaria 3v1 sin gracia, o un Dragón/Barón hecho gratis sin outplay real (NO infles el puntaje por haber un Dragón).\n"
-            "4. `gancho_real` (str, máx 34 chars, SIN emojis): frase corta, directa y literal con ACCIÓN concreta que viste. "
-            f"Ejemplos reales de estilo del canal (NO copiar literal, imitar el tono): {ejemplos_g_txt}. "
-            "PROHIBIDO apodos poéticos o literarios (ej. 'K'Sante, el solitario', 'El rey de top') y clichés de IA ('épico', 'bestial', 'increíble', 'esto se descontroló').\n"
-            "5. `cta_cierre` (str, máx 34 chars, SIN emojis): cierre corto ESPECÍFICO sobre esta jugada usando uno de estos "
-            "4 disparadores (rotá entre ellos): debate de elo/ego, señalar un error puntual del rival, polémica de balance del campeón, "
-            "o remate seco/irónico sin pregunta forzada. "
-            f"Ejemplos reales de estilo (NO copiar literal): {ejemplos_c_txt}. "
-            "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
-            "6. `titulo_corto` (str, máx 50 chars): título natural para YouTube/archivo.\n"
-            "7. `descripcion` (str, 1 oración corta): qué pasa visualmente en la jugada.\n\n"
-            'Formato JSON exacto: {"frame_inicio": 0, "frame_fin": '
-            + str(len(tiempos) - 1)
-            + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
-        )
+        ctx_entidad = f"Personaje/Campeón={champ} | " if champ and champ.lower() != "campeón" else ""
+        if _prompts_copy is not None:
+            prompt = _prompts_copy.construir_prompt_vision_v3(
+                n_cuadros=len(tiempos),
+                dur_win_s=round(tiempos[-1] - win_ini, 0),
+                ctx_entidad=ctx_entidad,
+                tipo_ev=tipo_ev,
+                victimas=victimas,
+                rel_ini_ev=rel_ini_ev,
+                rel_fin_ev=rel_fin_ev,
+                dialogo_txt=dialogo_txt,
+                estilo_canal_txt=estilo_canal_txt,
+            )
+        else:
+            prompt = (
+                "Sos editor de clips verticales gamer (TikTok/Shorts) en español coloquial.\n"
+                f"Grilla: {len(tiempos)} cuadros #0..#{len(tiempos) - 1} cada 2s.\n"
+                f"Ctx: {ctx_entidad}Evento={tipo_ev}\n"
+                'JSON: {"frame_inicio": 0, "frame_fin": '
+                + str(len(tiempos) - 1)
+                + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
+            )
 
         catalogo = _construir_catalogo_ia()
         contenido = [_parte_texto(prompt), _parte_imagen(grilla)]

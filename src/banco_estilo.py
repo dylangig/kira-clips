@@ -28,6 +28,11 @@ from pathlib import Path
 
 from config_utils import BASE_DIR, SUBPROCESS_CREATIONFLAGS, _cargar_config_seguro
 
+try:
+    import prompts_copy as _prompts_copy
+except Exception:
+    _prompts_copy = None
+
 BANCO_ESTILO_PATH = Path(os.environ.get("BANCO_ESTILO_PATH") or (BASE_DIR / "banco_estilo.json"))
 
 CANALES_DEFECTO = [
@@ -90,12 +95,36 @@ BASE_MINIATURAS_CURADOS = [
 
 
 def _limpiar_frase(texto: str, max_len: int = 36) -> str:
+    if _prompts_copy is not None and hasattr(_prompts_copy, "recortar_overlay"):
+        return _prompts_copy.recortar_overlay(texto, max_len=max_len)
     s = re.sub(r"#\S+", "", str(texto or "")).strip().strip("\"'«»“”‘’")
     s = re.sub(r"^\s*(?:\d+[\.\)\-:]\s+|[-*•]\s+)", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     # Quitar emojis Unicode básicos
     s = "".join(ch for ch in s if ord(ch) < 0x1F000)
     s = re.sub(r"\s+", " ", s).strip()
+    es_pregunta = s.startswith("¿") or s.endswith("?")
+    if es_pregunta and (len(s) > max_len or not s.endswith("?")):
+        s_orig = s
+        fue_trunc = len(s) > max_len
+        if fue_trunc:
+            corte = s[: max(1, max_len - 1)]
+            idx = corte.rfind(" ")
+            s = corte[:idx] if idx >= 6 else corte
+        s = s.rstrip(" ,;:-?!.¿¡").strip()
+        if fue_trunc and " o " in s.lower() and " o " in s_orig.lower():
+            i_s, i_o = s.lower().rfind(" o "), s_orig.lower().rfind(" o ")
+            if len(s[i_s + 3 :].strip()) < len(s_orig[i_o + 3 :].rstrip("?!. ").strip()):
+                s = s[:i_s].rstrip(" ,;:-").strip()
+        conectores = {"o", "y", "e", "u", "de", "del", "a", "en", "que", "con", "por", "para", "la", "el", "si", "ni", "al"}
+        palabras = s.split()
+        while palabras and palabras[-1].lower().strip("¿¡?!.,;:-") in conectores:
+            palabras.pop()
+        s = " ".join(palabras).rstrip(" ,;:-").strip()
+        if len(s.lstrip("¿¡ ")) < 8 or len(s.lstrip("¿¡ ").split()) < 3:
+            return ""
+        s = f"¿{s}?" if (not s.startswith("¿") and len(s) + 2 <= max_len) else f"{s}?"
+        return s if len(s) <= max_len else ""
     if len(s) > max_len:
         corte = s[:max_len]
         idx = corte.rfind(" ")
@@ -104,6 +133,8 @@ def _limpiar_frase(texto: str, max_len: int = 36) -> str:
 
 
 def _es_cta_encuesta_generica(texto: str) -> bool:
+    if _prompts_copy is not None and _prompts_copy.es_cta_prohibido(texto):
+        return True
     low = str(texto or "").lower()
     prohibidos = (
         "1 o 2",
@@ -874,7 +905,10 @@ def construir_bloque_estilo_prompt(
     refs_inv = list(data.get("investigados", {}).get("titulos_referencia") or [])
     refs = (refs_u[:n_refs] + refs_inv[:max(0, n_refs - len(refs_u))])[:n_refs]
     if refs:
-        partes.append("Títulos de referencia que le gustan al creador: " + " | ".join(refs))
+        partes.append(
+            "Títulos de referencia (si están en inglés o español de España, imitar solo la estructura pero escribir siempre en español rioplatense con voseo): "
+            + " | ".join(refs)
+        )
 
     try:
         import titulos_ia as _ti
@@ -883,7 +917,8 @@ def construir_bloque_estilo_prompt(
         if evitar:
             partes.append("NO repetir ni calcar estructura de estos últimos clips: " + " | ".join(dict.fromkeys(evitar)))
             sig_ang = _ti.elegir_siguiente_angulo(hist)
-            partes.append(f"Rotación de ángulo recomendada ahora: {sig_ang} (alternar entre desventaja, apuesta, error_polemica, reaccion).")
+            sig_arq = _ti.angulo_a_arquetipo(sig_ang) if hasattr(_ti, "angulo_a_arquetipo") else sig_ang
+            partes.append(f"Rotación de arquetipo recomendada ahora: {sig_arq} (alternar entre IMPACTO, DEBATE, CLUTCH, LECTURA, REACCION).")
     except Exception:
         pass
 
@@ -1185,24 +1220,15 @@ def _destilar_patrones_con_ia(muestras: list[dict], config: dict | None = None) 
         f"[{m['canal']} | {m['vistas']} vistas] {m['titulo']}"
         for m in muestras[:60]
     ]
-    prompt = (
-        "Sos un estratega de contenido de TikTok/Shorts y YouTube de League of Legends (toplaner Master/Challenger LAS, "
-        "español rioplatense natural).\n"
-        "Acá tenés títulos reales de Shorts/videos exitosos de referentes de LoL:\n\n"
-        + "\n".join(resumen)
-        + "\n\nIMPORTANTE: IGNORÁ por completo títulos IRL, drama personal, política, vlogs o temas que NO sean de "
-        "League of Legends/gaming.\n"
-        "Analizá qué hace que los títulos de LoL enganchen y generen debate, y generá:\n"
-        "1. `ganchos`: 30 ejemplos de ganchos cortos (<=34 caracteres, SIN emojis, en español rioplatense/LAS) "
-        "priorizando preguntas cortas de debate o bando A vs. B (ej: '¿Acá me regalé o el jungla durmió?', "
-        "'¿Skill issue o champ roto?', '¿La peleabas o te ibas?'). Prohibido clichés ('épico', 'bestial') "
-        "o descripciones planas ('Campeón vs Campeón').\n"
-        "2. `ctas`: 30 ejemplos de CTAs de cierre cortos (<=34 caracteres, SIN emojis) que disparen comentarios "
-        "reales en LoL. Prohibido encuestas robóticas ('1 o 2', 'A o B') y 'Seguime para más contenido'.\n"
-        "3. `miniaturas`: 20 textos MUY CORTOS para portada de YouTube en MAYÚSCULAS (2 a 3 palabras, <=22 chars, "
-        "SIN emojis ni doble sentido, ej: 'BUILD ROTA', 'DAÑO ABSURDO', '¿ESTÁ ROTO?', 'SOLOKILL LVL 3').\n\n"
-        'Devolvé ÚNICAMENTE este JSON válido: {"ganchos": ["..."], "ctas": ["..."], "miniaturas": ["..."]}'
-    )
+    perfil_cfg = (config or {}).get("perfil_juego") if isinstance(config, dict) else None
+    if _prompts_copy is not None:
+        prompt = _prompts_copy.construir_prompt_destilar_estilo(resumen, perfil_juego=perfil_cfg)
+    else:
+        prompt = (
+            "Sos estratega de contenido gamer (TikTok/Shorts/YT) en español coloquial.\n"
+            + "\n".join(resumen)
+            + '\nDevolvé SOLO JSON: {"ganchos": ["..."], "ctas": ["..."], "miniaturas": ["..."]}'
+        )
 
     excluir: set[str] = set()
     ganchos: list[str] = []

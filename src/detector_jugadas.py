@@ -32,6 +32,11 @@ from transcripcion import (
     transcribir_ventanas,
 )
 
+try:
+    import prompts_copy as _prompts_copy
+except Exception:
+    _prompts_copy = None
+
 # Si BASE_DIR/Eventos_LoL no existe pero sí BASE_DIR.parent/Eventos_LoL (por ejemplo
 # al correr desde App/ClipsLoL/), se usa automáticamente esa carpeta.
 try:
@@ -461,22 +466,29 @@ def enriquecer_jugadas_con_ia(cortes: list[dict], srt_path: Path | None = None,
             "voz_transcripcion": dialogo[:380] if dialogo else "(sin diálogo)",
         })
 
-    prompt = (
-        "Sos un editor de TikTok/Shorts de League of Legends (streamer elo Master/Challenger LAS, español rioplatense natural).\n"
-        "Recibís una lista de jugadas reales detectadas por el cliente de LoL. Para CADA jugada devolvé:\n"
-        "- `titulo_corto`: título corto, literal y directo (máx 50 chars), sin clichés de IA "
-        "(ej. 'zaahen vs malphite', 'ulteo con wukong a 4 personas', '1v2 en top contra jax'). "
-        "PROHIBIDO repetir estructura ni usar palabras vacías como 'épico', 'bestial', 'increíble', 'esto se descontroló'.\n"
-        "- `descripcion`: 1 oración natural contando la jugada concreta (campeón, rivales si figuran, momento). "
-        "NUNCA uses 'Detectado por el cliente de LoL'.\n"
-        "- `ganchos`: lista de exactamente 3 opciones cortas (máx 34 chars c/u, sin emojis, sin hashtags) en tono natural.\n\n"
-        "Reglas:\n"
-        "- No inventes campeones rivales ni pentakills que no estén en los datos.\n"
-        "- Usá la transcripción de voz solo como contexto si suma.\n"
-        "- Devolvé ÚNICAMENTE un array JSON válido con todos los `id`:\n"
-        '[{"id": 0, "titulo_corto": "...", "descripcion": "...", "ganchos": ["...", "...", "..."]}]\n\n'
-        f"Jugadas:\n{json.dumps(resumen_jugadas, ensure_ascii=False)}"
-    )
+    estilo_bloque = ""
+    try:
+        import banco_estilo as _banco_estilo
+        if hasattr(_banco_estilo, "construir_bloque_estilo_prompt"):
+            estilo_bloque = str(
+                _banco_estilo.construir_bloque_estilo_prompt(n_ganchos=4, n_ctas=4, n_refs=3) or ""
+            ).strip()
+    except Exception:
+        estilo_bloque = ""
+
+    if _prompts_copy is not None:
+        prompt = _prompts_copy.construir_prompt_lote_jugadas(
+            resumen_jugadas,
+            estilo_bloque=estilo_bloque,
+        )
+    else:
+        est_txt = f"\nEstilo del canal:\n{estilo_bloque}\n" if estilo_bloque else ""
+        prompt = (
+            "Sos streamer gamer (TikTok/Shorts).\n"
+            + est_txt
+            + 'JSON array: [{"id":0,"titulo_corto":"...","descripcion":"...","ganchos":["...","...","..."],"cta_cierre":"..."}]\n'
+            + f"Jugadas:\n{json.dumps(resumen_jugadas, ensure_ascii=False)}"
+        )
 
     try:
         texto, fuente = _llm_chat(prompt, temperature=0.45, timeout=75.0, etiqueta="metadata IA")
@@ -513,18 +525,37 @@ def enriquecer_jugadas_con_ia(cortes: list[dict], srt_path: Path | None = None,
         if isinstance(ganchos_raw, list):
             limpios = []
             for g in ganchos_raw:
-                gs = re.sub(r"#\S+", "", str(g or "")).strip().strip('"\'')
+                gs = (
+                    _prompts_copy.recortar_overlay(g, 34)
+                    if _prompts_copy is not None
+                    else re.sub(r"#\S+", "", str(g or "")).strip().strip('"\'')[:34].strip()
+                )
                 if gs and gs not in limpios:
-                    limpios.append(gs[:50].strip())
+                    limpios.append(gs)
             if limpios:
                 while len(limpios) < 3:
                     for fb_g in _plantillas_fallback_jugada(c, idx)["ganchos"]:
-                        if fb_g not in limpios:
-                            limpios.append(fb_g)
+                        fb_l = (
+                            _prompts_copy.recortar_overlay(fb_g, 34)
+                            if _prompts_copy is not None
+                            else str(fb_g or "").strip()[:34].strip()
+                        )
+                        if fb_l and fb_l not in limpios:
+                            limpios.append(fb_l)
                             if len(limpios) >= 3:
                                 break
                     break
                 c["ganchos"] = limpios[:3]
+        cta_raw = item.get("cta_cierre") or item.get("cta_overlay") or item.get("cta") or ""
+        cta_l = (
+            _prompts_copy.recortar_overlay(cta_raw, 34)
+            if _prompts_copy is not None
+            else re.sub(r"#\S+", "", str(cta_raw or "")).strip().strip('"\'')[:34].strip()
+        )
+        if cta_l and not (_prompts_copy is not None and _prompts_copy.es_cta_prohibido(cta_l)):
+            c["cta_cierre"] = cta_l
+            c["cta_overlay"] = cta_l
+            c["cta"] = cta_l
         aplicados += 1
 
     if aplicados:

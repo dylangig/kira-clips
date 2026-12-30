@@ -14,6 +14,7 @@ debug_tiktok/
 debug_youtube/
 config.json
 publicaciones.json
+banco_estilo.json
 uso_ia.json
 log.txt
 process.log

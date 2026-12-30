@@ -1671,7 +1671,7 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
         box_w = min(w_canvas - 96, ancho_max_linea + pad_x * 2)
         box_h = alto_texto + pad_y * 2
         bx0 = (w_canvas - box_w) // 2
-        by0 = max(28, min(h_canvas - box_h - 60, int(gameplay_y) + 115))
+        by0 = max(28, min(h_canvas - box_h - 60, int(gameplay_y) + 135))
         radio = 20
 
     bx1 = bx0 + box_w

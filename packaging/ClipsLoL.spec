@@ -20,7 +20,7 @@ yt_dlp_hidden = collect_submodules('yt_dlp')
 _COMMON_HIDDEN = [
     'generador_copy', 'generador_portada', 'generador_miniatura_yt',
     'publicador', 'pub_metadata', 'pub_portada', 'pub_youtube', 'pub_tiktok',
-    'subir_video_largo', 'titulos_ia', 'banco_estilo', 'ia_clientes',
+    'subir_video_largo', 'titulos_ia', 'banco_estilo', 'prompts_copy', 'ia_clientes',
     'detector_jugadas', 'detector_ritmo', 'detector_fps_audio', 'detector_valorant', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger',
     'radar_camara', 'subtitulos_ass', 'compilador', 'gameplay_largo', 'perfiles_juego', 'cache_analisis', 'habilidades_hud', 'psutil',
     'tzdata', 'zoneinfo',

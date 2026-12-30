@@ -236,6 +236,39 @@ def test_barra_progreso_ffmpeg_avanza_con_el_tiempo(tmp_path: Path):
     assert _es_rojo(3.8, 170) is True
 
 
+def test_gancho_34_chars_margen_limpio_bajo_watermark(tmp_path: Path):
+    hook_34 = "Nadie esperaba este giro en el 1v1"
+    assert len(hook_34) == 34
+    tmp_wm = tmp_path / "wm.png"
+
+    for gp_y in (590, 650, 680):
+        res_wm = render_graficos.generar_watermark_overlay_png(
+            "twitch",
+            "Naruto13lol",
+            tmp_wm,
+            gameplay_y=gp_y,
+            log=False,
+            estilo_watermark="original",
+        )
+        assert res_wm is not None and tmp_wm.is_file()
+        with Image.open(tmp_wm) as im_wm:
+            wm_bb = im_wm.convert("RGBA").getbbox()
+        assert wm_bb is not None
+
+        for modo in ("shooter_impacto", "sin_fondo", "clasico", "blanco_clean", "oscuro_neon"):
+            est_m = {"fuente": "montserrat", "escala": 1.1, "estilo_tarjeta": modo, "color_acento": "#C8AA6E"}
+            ov = render_graficos._crear_imagen_overlay_rgba(hook_34, gameplay_y=gp_y, estilo="gancho", estilo_texto=est_m)
+            assert ov is not None
+            bb = ov.getbbox()
+            assert bb is not None
+            assert bb[1] - wm_bb[3] >= 20, f"gp_y={gp_y} modo={modo}: margen insuficiente {bb[1] - wm_bb[3]}px"
+            fnt = render_graficos._cargar_fuente_overlay(int(round(44 * est_m["escala"])), estilo_texto=est_m)
+            max_w = 820 if modo in ("sin_fondo", "shooter_impacto") else 780
+            lineas = render_graficos._dividir_overlay(hook_34.upper() if modo == "shooter_impacto" else hook_34, fnt, max_ancho=max_w, max_lineas=3)
+            assert len(lineas) <= 2, f"modo={modo}: {lineas}"
+            assert "..." not in "".join(lineas), f"modo={modo}: truncado {lineas}"
+
+
 
 
 

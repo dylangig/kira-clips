@@ -29,6 +29,10 @@ try:
     import banco_estilo
 except Exception:
     banco_estilo = None
+try:
+    import prompts_copy as _prompts_copy
+except Exception:
+    _prompts_copy = None
 
 MAX_TITULO = 34
 MAX_TEXTO_PORTADA = 34
@@ -72,69 +76,69 @@ PALABRAS_JUGADA = JUGADA_PALABRAS_POR_CATEGORIA
 
 CTA_POR_EVENTO = {
     "solokill": "¿La peleabas o te ibas?",
-    "multikill": "¿Skill issue o champ roto?",
-    "objetivo": "¿Acá me regalé o el jungla durmió?",
-    "fail": "¿Flasheabas ahí o te la bancabas?",
-    "teamfight": "¿Qué elo le das a esto?",
-    "reaccion_graciosa": "¿Te tilteabas si te pasaba?",
+    "multikill": "¿Outplay o la regaló el rival?",
+    "objetivo": "¿Robo limpio o error rival?",
+    "fail": "¿Culpa del equipo o mal jugada?",
+    "teamfight": "¿Flasheabas ahí o te la bancabas?",
+    "reaccion_graciosa": "¿Te pasó alguna vez?",
 }
 
 BANCO_FALLBACK = {
     "solokill": [
         "¿La peleabas o te ibas?",
-        "¿Skill issue o champ roto?",
+        "¿Outplay o la regaló el rival?",
         "¿Flasheabas ahí o te la bancabas?",
-        "¿Qué elo le das a esto?",
-        "¿Se regaló o fue puro spacing?",
+        "¿Pura lectura o suerte?",
+        "Castigo limpio en el duelo.",
     ],
     "multikill": [
-        "¿Skill issue o champ roto?",
-        "¿Qué elo le das a esto?",
-        "¿Se regalaron o fue outplay?",
-        "¿Acá me regalé o salió bien?",
-        "¿Para cuándo el nerf a esto?",
+        "¿Outplay o la regaló el rival?",
+        "Se metieron y los borré.",
+        "Combo limpio en segundos.",
+        "¿Culpa del equipo o mal jugada?",
+        "¿Cómo salieron todos así?",
     ],
     "outplay": [
-        "¿Skill issue o champ roto?",
+        "¿Outplay o la regaló el rival?",
         "¿Flasheabas ahí o te la bancabas?",
         "¿La peleabas o te ibas?",
-        "¿Puro spacing o pura suerte?",
-        "¿Qué elo le das a esto?",
+        "Poca vida y di vuelta todo.",
+        "Castigo limpio al error rival.",
     ],
     "objetivo": [
-        "¿Acá me regalé o el jungla durmió?",
-        "¿Robo limpio o regalo del jungla?",
-        "¿La peleabas o cedías el objetivo?",
-        "¿Qué estaba haciendo el jungla?",
-        "¿Culpa del jungla o del team?",
+        "¿Robo limpio o error rival?",
+        "¿La peleabas o cedías?",
+        "Timming exacto al segundo.",
+        "¿Culpa del equipo o mal jugada?",
+        "Lo robé en el último segundo.",
     ],
     "teamfight": [
         "¿Flasheabas ahí o te la bancabas?",
         "¿La peleabas o te ibas?",
-        "¿Qué elo le das a esto?",
-        "¿Skill issue o champ roto?",
-        "¿Quién definió esa teamfight?",
+        "¿Outplay o la regaló el rival?",
+        "Pelea resuelta en segundos.",
+        "¿Quién definió esa pelea?",
     ],
     "escape": [
         "¿Flasheabas ahí o te la bancabas?",
         "¿Pura suerte o cálculo frío?",
         "¿La peleabas o te ibas?",
-        "¿Qué elo es ese chase?",
-        "¿Cómo zafó con un pixel?",
+        "Ni yo entendí cómo zafé.",
+        "Salí vivo con poca vida.",
     ],
     "fail": [
-        "¿Acá me regalé o el jungla durmió?",
+        "¿Culpa del equipo o mal jugada?",
         "¿Flasheabas ahí o te la bancabas?",
-        "¿Culpa mía o del jungla?",
-        "¿Qué elo le das a esto?",
-        "¿Por qué no flasheó ahí?",
+        "¿Te pasó alguna vez?",
+        "Un error y todo salió mal.",
+        "¿Por qué me mandé ahí?",
     ],
     "reaccion_graciosa": [
-        "¿Te tilteabas si te pasaba?",
-        "¿Qué elo le das a esto?",
-        "¿Skill issue o pura suerte?",
+        "¿Te pasó alguna vez?",
+        "¿Culpa del equipo o mal jugada?",
+        "Nos reímos de ese fail.",
         "¿La peleabas o te ibas?",
-        "¿A quién le echás la culpa?",
+        "Esto se salió de control.",
     ],
 }
 
@@ -221,35 +225,35 @@ def _limpiar_desc_base(texto: Any) -> str:
 
 _BANCO_CTA_POR_EVENTO = {
     "multikill": (
-        "¿Skill issue o champ roto?",
-        "¿Qué elo le das a esto?",
-        "¿Se regalaron o fue outplay?",
+        "¿Outplay o la regaló el rival?",
+        "¿Fue lectura o puro error?",
+        "¿Culpa del equipo o mal jugada?",
     ),
     "objetivo": (
-        "¿Acá me regalé o el jungla durmió?",
-        "¿Robo limpio o regalo del jungla?",
-        "¿La peleabas o cedías el objetivo?",
+        "¿Robo limpio o error rival?",
+        "¿La peleabas o cedías?",
+        "¿Culpa del equipo o mal jugada?",
     ),
     "teamfight": (
         "¿Flasheabas ahí o te la bancabas?",
         "¿La peleabas o te ibas?",
-        "¿Qué elo le das a esto?",
+        "¿Outplay o la regaló el rival?",
     ),
     "fail": (
-        "¿Acá me regalé o el jungla durmió?",
+        "¿Culpa del equipo o mal jugada?",
         "¿Flasheabas ahí o te la bancabas?",
-        "¿Culpa mía o del jungla?",
+        "¿Te pasó alguna vez?",
     ),
     "reaccion_graciosa": (
+        "¿Te pasó alguna vez?",
+        "Mencioná al que siempre hace esta",
         "¿Te tilteabas si te pasaba?",
-        "¿Qué elo le das a esto?",
-        "¿Skill issue o pura suerte?",
     ),
     "solokill": (
         "¿La peleabas o te ibas?",
-        "¿Skill issue o champ roto?",
+        "¿Outplay o la regaló el rival?",
         "¿Flasheabas ahí o te la bancabas?",
-        "¿Qué elo le das a esto?",
+        "¿Fue lectura o pura suerte?",
     ),
 }
 _CTA_IDX_ROTACION: dict[str, int] = {}
@@ -318,17 +322,27 @@ ganchos_usados_lote = set()
 GANCHO_PALABRAS_PROHIBIDAS = {"carrió", "carrileó", "carrio", "carrileo"}
 
 GANCHO_CLICHES_GENERICOS = (
-    "mira esta jugada",
-    "mirá esta jugada",
-    "ronda épica",
-    "ronda epica",
-    "no vas a creer",
-    "increíble jugada",
-    "increible jugada",
-    "la mejor jugada",
-    "jugada de valorant",
-    "partida de valorant",
-    "ronda normal en valorant",
+    (
+        "mira esta jugada",
+        "mirá esta jugada",
+        "ronda épica",
+        "ronda epica",
+        "no vas a creer",
+        "increíble jugada",
+        "increible jugada",
+        "la mejor jugada",
+        "jugada de valorant",
+        "partida de valorant",
+        "ronda normal en valorant",
+    )
+    + (_prompts_copy.FRASES_CORPORATIVAS_PROHIBIDAS if _prompts_copy is not None else (
+        "vale la pena",
+        "descubrí cómo",
+        "descubri como",
+        "en este video verás",
+        "en este video veras",
+        "el secreto para",
+    ))
 )
 
 
@@ -357,7 +371,7 @@ def validar_texto_overlay(texto, min_len=12, max_len=MAX_TEXTO_PORTADA, cta=None
     if len(t) < min_len or len(t) > max_len:
         return False
     low = t.lower()
-    if any(inv in low for inv in ("opiná", "opina", "contame", "contá", "votá", "vota", "comentá", "comenta", "decime", "decíme", "abajo", "seguime para", "suscribite")):
+    if any(inv in low for inv in ("opiná", "opina", "contame", "contá", "votá", "vota", "comentá", "comenta", "decime", "decíme", "abajo", "seguime para", "suscribite", "dejá tu like", "deja tu like")):
         return False
     if _gancho_es_cliche_generico(t):
         return False
@@ -634,7 +648,7 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
             s = corte[:idx].rstrip(",;:-") if idx >= 12 else corte.rstrip(",;:-")
         return s
 
-    ejemplos_cta_ref = "'¿Acá me regalé o el jungla durmió?', '¿Qué elo le das a esto?', '¿Skill issue o champ roto?', '¿La peleabas o te ibas?', '¿Flasheabas ahí o te la bancabas?'"
+    ejemplos_cta_ref = ""
     bloque_estilo_cta = ""
     if banco_estilo is not None:
         try:
@@ -646,27 +660,23 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
         except Exception:
             pass
 
-    prompt_cta = (
-        "Sos editor de clips de League of Legends (streamer elo Master/Challenger LAS, español rioplatense natural).\n"
-        f"Generá exactamente {cantidad} opciones DISTINTAS de CTA de cierre para quemar al final del video.\n"
-        f"Contexto de la jugada: {contexto or 'jugada de LoL'}\n"
-        + (f"Campeón: {champ}\n" if champ else "")
-        + (f"Evento: {ev}\n" if ev else "")
-        + "Reglas:\n"
-        "- Priorizá preguntas cortas de debate o bando A vs. B que generen comentarios reales "
-        "(ej: '¿Acá me regalé o el jungla durmió?', '¿Qué elo le das a esto?', '¿Skill issue o champ roto?', "
-        "'¿La peleabas o te ibas?', '¿Flasheabas ahí o te la bancabas?').\n"
-        "- Variá los ángulos entre: debate bando A vs. B, elo/ego, culpa/error puntual y polémica de balance.\n"
-        f"- Referencia de estilo real del canal (NO copiar literal): {ejemplos_cta_ref}.\n"
-        + (f"Biblioteca de estilo del canal:\n{bloque_estilo_cta}\n" if bloque_estilo_cta else "")
-        + "- Máximo 34 caracteres cada una.\n"
-        "- Ortografía correcta en español: SIEMPRE con tildes y signos de apertura '¿' y '¡' en preguntas y exclamaciones.\n"
-        "- SIN emojis, SIN hashtags, SIN comillas, SIN numeración.\n"
-        "- PROHIBIDO frases pasivas genéricas ('Seguime para más contenido', 'Suscribite'), descripciones planas ('Campeón vs Campeón') "
-        "y encuestas robóticas ('1 o 2', 'A o B', 'Nota del 1 al 10', 'Votá abajo').\n"
-        "- Devolvé una opción por línea.\n"
-        f"Semilla: {random.randint(1, 9999)}\nOpciones:"
-    )
+    if _prompts_copy is not None:
+        prompt_cta = _prompts_copy.construir_prompt_ideas_cta(
+            contexto=contexto,
+            cantidad=cantidad,
+            campeon=champ,
+            evento=ev,
+            ejemplos_cta_ref=ejemplos_cta_ref,
+            bloque_estilo_cta=bloque_estilo_cta,
+            semilla=random.randint(1, 9999),
+        )
+    else:
+        prompt_cta = (
+            "Sos editor de clips verticales gamer (TikTok/Shorts) en español coloquial.\n"
+            f"Generá {cantidad} micro-CTAs DISTINTOS para overlay 9:16 (4-6 palabras, máx 34 chars).\n"
+            f"Ctx: {contexto or 'jugada de gaming'}\n"
+            f"Una por línea. Semilla: {random.randint(1, 9999)}\nOpciones:"
+        )
 
     key_explicita = (api_key or "").strip()
     texto_ia = ""
@@ -696,7 +706,12 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
             if not op or len(op) < 8:
                 continue
             low = op.lower()
-            if any(bad in low for bad in ("seguime para", "suscribite", "1 o 2", "a o b", "nota del 1 al 10", "votá abajo", "vota abajo")):
+            es_bad_cta = (
+                _prompts_copy.es_cta_prohibido(op)
+                if _prompts_copy is not None
+                else any(bad in low for bad in ("seguime para", "suscribite", "dejá tu like", "1 o 2", "a o b", "nota del 1 al 10"))
+            )
+            if es_bad_cta:
                 continue
             if low not in vistos:
                 vistos.add(low)
@@ -834,17 +849,21 @@ def jugada_en_palabras(categoria, gancho="", campeon=None):
         if campeon:
             elegida = str(campeon).strip()
         else:
-            elegida = "LoL"
+            suf = _prompts_copy.sufijo_youtube_perfil() if _prompts_copy is not None else ""
+            elegida = suf or "jugada"
     return elegida
 
 
-def generar_titulo_yt(campeon, jugada, gancho="", max_len=MAX_TITULO_YT):
+def generar_titulo_yt(campeon, jugada, gancho="", max_len=MAX_TITULO_YT, perfil_juego=None, config=None):
     champ = (campeon or "").strip()
     # limpiar "Clip NN" y nombres de carpeta del jugada
     jug = re.sub(r"(?i)\bclip\s*\d+\b", "", str(jugada or "")).strip()
     jug = re.sub(r"\s+", " ", jug).strip()
     g = _limpiar_emojis_overlay(gancho or "").strip()
     g_sin_punto = g.rstrip(".")
+    sufijo = _prompts_copy.sufijo_youtube_perfil(perfil_juego=perfil_juego, config=config) if _prompts_copy is not None else "LoL"
+    pipe_suf = f" | {sufijo}" if sufijo else ""
+    en_suf = f" en {sufijo}" if sufijo else ""
 
     jug_generica = jug.lower() in ("", "jugada destacada", "jugada")
     champ_en_gancho = bool(
@@ -857,22 +876,22 @@ def generar_titulo_yt(campeon, jugada, gancho="", max_len=MAX_TITULO_YT):
     if g:
         if champ and not champ_en_gancho:
             if jug and not jug_generica and not jug_en_gancho:
-                base = f"{champ} {jug}: {g_sin_punto} | LoL"
+                base = f"{champ} {jug}: {g_sin_punto}{pipe_suf}"
             else:
-                base = f"{champ}: {g_sin_punto} | LoL"
+                base = f"{champ}: {g_sin_punto}{pipe_suf}"
         else:
             if jug and not jug_generica and not jug_en_gancho and not champ_en_gancho:
-                base = f"{jug} en LoL: {g_sin_punto}"
+                base = f"{jug}{en_suf}: {g_sin_punto}"
             else:
-                base = f"{g_sin_punto} | LoL"
+                base = f"{g_sin_punto}{pipe_suf}"
     else:
         if champ:
-            base = f"{champ} {jug} | LoL" if jug and not jug_generica else f"{champ} en LoL"
+            base = f"{champ} {jug}{pipe_suf}" if jug and not jug_generica else f"{champ}{en_suf}"
         else:
-            base = f"{jug} en LoL" if jug else "Jugada en LoL"
+            base = f"{jug}{en_suf}" if jug else f"Jugada{en_suf}"
 
-    if len(base) > max_len and " | LoL" in base:
-        base = base.replace(" | LoL", "").strip()
+    if len(base) > max_len and pipe_suf and pipe_suf in base:
+        base = base.replace(pipe_suf, "").strip()
     if len(base) > max_len and g:
         if champ and not champ_en_gancho:
             base = f"{champ}: {g_sin_punto}"
@@ -944,34 +963,48 @@ _HASHTAGS_RELLENO_TIKTOK = {"#parati", "#fyp", "#foryou", "#foryoupage", "#viral
 _HASHTAGS_BASURA = {"#bengaming", "#null", "#none", "#undefined", "#nan"}
 
 ANGULOS_COPY = ("desventaja", "apuesta", "error_polemica", "reaccion")
+ARQUETIPOS_COPY = ("IMPACTO", "DEBATE", "CLUTCH", "LECTURA", "REACCION")
+ANGULO_A_ARQUETIPO: dict[str, str] = {
+    "desventaja": "CLUTCH",
+    "apuesta": "DEBATE",
+    "error_polemica": "LECTURA",
+    "reaccion": "REACCION",
+}
+ARQUETIPO_A_ANGULO: dict[str, str] = {
+    "IMPACTO": "reaccion",
+    "DEBATE": "apuesta",
+    "CLUTCH": "desventaja",
+    "LECTURA": "error_polemica",
+    "REACCION": "reaccion",
+}
 
 BANCO_GANCHOS_POR_ANGULO: dict[str, list[str]] = {
     "desventaja": [
         "1v2 a 1 de vida y lo doy vuelta.",
         "Me caen de a dos y no alcanza.",
-        "5 contra mí y no me bajan.",
-        "Divearon con todo y salió mal.",
-        "Con un pixel de vida en top.",
+        "Contra todos y no me bajan.",
+        "Poca vida y zafé al límite.",
+        "En desventaja y no caigo.",
     ],
     "apuesta": [
         "¿La peleabas o te ibas?",
         "¿Flasheabas ahí o te la bancabas?",
-        "¿Divear a 1 de vida o baitear?",
         "¿Entrabas ahí o cedías todo?",
-        "Todo o nada en ese intercambio.",
+        "¿Te la jugabas o te ibas?",
+        "Todo o nada en esa jugada.",
     ],
     "error_polemica": [
-        "¿Skill issue o champ roto?",
-        "¿Acá me regalé o el jungla durmió?",
-        "¿Qué elo le das a esto?",
-        "¿Para cuándo el nerf a esto?",
-        "¿Culpa mía o del jungla?",
+        "¿Outplay o la regaló el rival?",
+        "¿Culpa del equipo o mal jugada?",
+        "¿Fue lectura o puro error?",
+        "Castigo limpio al error rival.",
+        "Un error rival y la pagó caro.",
     ],
     "reaccion": [
         "Esto se descontroló en segundos.",
         "Ni yo entendí cómo zafé ahí.",
-        "Y encima después me pingueaban.",
         "Lo borré en medio segundo.",
+        "¿Te pasó alguna vez?",
         "¿Te tilteabas si te pasaba?",
     ],
 }
@@ -1140,15 +1173,75 @@ def _extraer_nucleo_copy(texto: Any) -> str:
 
 def normalizar_angulo_copy(angulo: Any) -> str:
     a = _sin_tildes_basico(str(angulo or "").strip().lower())
-    if a in ("desventaja",):
+    if a in ("desventaja", "clutch"):
         return "desventaja"
-    if a in ("apuesta",):
+    if a in ("apuesta", "debate"):
         return "apuesta"
-    if a in ("error_polemica", "error/polemica", "error", "polemica"):
+    if a in ("error_polemica", "error/polemica", "error", "polemica", "lectura"):
         return "error_polemica"
-    if a in ("reaccion", "humor"):
+    if a in ("reaccion", "humor", "impacto"):
         return "reaccion"
     return "reaccion"
+
+
+def angulo_a_arquetipo(angulo: Any) -> str:
+    """Mapea un ángulo legacy o arquetipo a uno de los 5 arquetipos gamer."""
+    raw = _sin_tildes_basico(str(angulo or "").strip().upper())
+    if raw in ARQUETIPOS_COPY:
+        return raw
+    return ANGULO_A_ARQUETIPO.get(normalizar_angulo_copy(angulo), "REACCION")
+
+
+def arquetipo_a_angulo(arquetipo: Any) -> str:
+    """Mapea cualquiera de los 5 arquetipos gamer al ángulo legacy compatible."""
+    raw = _sin_tildes_basico(str(arquetipo or "").strip().upper())
+    if raw in ARQUETIPO_A_ANGULO:
+        return ARQUETIPO_A_ANGULO[raw]
+    return normalizar_angulo_copy(arquetipo)
+
+
+def clasificar_arquetipo_copy(texto: Any) -> str:
+    """Clasifica texto en IMPACTO, DEBATE, CLUTCH, LECTURA o REACCION."""
+    nucleo = _sin_tildes_basico(_extraer_nucleo_copy(texto).lower())
+    if not nucleo:
+        return "REACCION"
+    if any(
+        k in nucleo
+        for k in (
+            "1v2", "1v3", "1v4", "1v5", "2v1", "3v1", "1vs2", "1vs3", "1 vs 2", "1 vs 3",
+            "poca vida", "1 de vida", "un pixel", "pixel de vida", "sin vida", "ultimo segundo",
+            "desventaja", "contra todos", "caen de a", "remontada", "zafe al limite", "al limite",
+        )
+    ):
+        return "CLUTCH"
+    if any(
+        k in nucleo
+        for k in (
+            "multikill", "double kill", "triple kill", "quadra", "penta", "ace",
+            "one tap", "headshot", "tiro limpio", "combo limpio", "en medio segundo",
+            "los borre", "lo borre", "lo borro", "clean", "destrozo",
+        )
+    ):
+        return "IMPACTO"
+    if any(
+        k in nucleo
+        for k in (
+            "lectura", "macro", "timing", "castigo", "error rival", "la pago caro",
+            "se regalo", "se regalaron", "durmio", "skill issue", "que elo", "adivinas el elo",
+            "nerf", "balanceado", "roto", "spacing", "en que pensaba", "que quiso hacer",
+        )
+    ):
+        return "LECTURA"
+    if any(
+        k in nucleo
+        for k in (
+            "la peleabas", "lo peleabas", "flasheabas", "te la bancabas", "te la jugabas",
+            "outplay o", "culpa del equipo", "culpa mia", "mal jugada", "cedias", "entrabas",
+            "todo o nada", "polemica", "me regale o", "robo limpio o",
+        )
+    ):
+        return "DEBATE"
+    return "REACCION"
 
 
 def clasificar_angulo_copy(texto: Any) -> str:
@@ -1174,6 +1267,7 @@ def clasificar_angulo_copy(texto: Any) -> str:
             "gank",
             "dive",
             "1 de vida",
+            "poca vida",
             "un pixel",
             "pixel de vida",
             "sin vida",
@@ -1184,6 +1278,7 @@ def clasificar_angulo_copy(texto: Any) -> str:
             "emboscada",
             "caen de a",
             "imposible zafar",
+            "zafe al limite",
         )
     ):
         return "desventaja"
@@ -1194,6 +1289,7 @@ def clasificar_angulo_copy(texto: Any) -> str:
             "lo peleabas o",
             "flasheabas ahi o",
             "te la bancabas",
+            "te la jugabas",
             "o baitear",
             "cedias",
             "te quedabas",
@@ -1203,6 +1299,7 @@ def clasificar_angulo_copy(texto: Any) -> str:
             "apuesta",
             "riesgo",
             "que hacias",
+            "outplay o la regalo",
         )
     ):
         return "apuesta"
@@ -1233,6 +1330,11 @@ def clasificar_angulo_copy(texto: Any) -> str:
             "asi juegan",
             "fail",
             "un error y",
+            "castigo",
+            "error rival",
+            "la pago caro",
+            "lectura",
+            "mal jugada",
         )
     ):
         return "error_polemica"
@@ -1715,11 +1817,13 @@ def construir_titulo_youtube(
     historial: dict | None = None,
     base_dir: Any = None,
     alternativas: list[str] | None = None,
+    perfil_juego: Any = None,
+    config: dict | None = None,
 ) -> str:
     """Construye el título de YouTube evitando repeticiones literales o plantillas calcadas recientes."""
     hist = historial if isinstance(historial, dict) else obtener_historial_copy_reciente(base_dir=base_dir)
     gancho_limpio = _limpiar_emojis_overlay(str(gancho or "")).strip()
-    titulo_cand = generar_titulo_yt(campeon, jugada, gancho_limpio, max_len=max_len)
+    titulo_cand = generar_titulo_yt(campeon, jugada, gancho_limpio, max_len=max_len, perfil_juego=perfil_juego, config=config)
 
     hay_hist = bool(hist.get("titulos") or hist.get("ganchos"))
     if hay_hist and (
@@ -1735,7 +1839,7 @@ def construir_titulo_youtube(
             campeon=campeon,
             contexto=jugada,
         )
-        titulo_cand = generar_titulo_yt(campeon, jugada, nuevo_gancho, max_len=max_len)
+        titulo_cand = generar_titulo_yt(campeon, jugada, nuevo_gancho, max_len=max_len, perfil_juego=perfil_juego, config=config)
 
     return titulo_cand
 
@@ -2268,29 +2372,14 @@ def _parsear_opciones(texto: str, cantidad: int) -> list[str]:
     return opciones
 
 
-PROMPT_FEW_SHOT = """Sos un editor de clips de League of Legends que escribe ganchos cortos de debate con la voz real del creador (español rioplatense/LATAM natural, sin sonar robótico ni genérico).
-
-INSTRUCCIÓN PRINCIPAL (OBLIGATORIA):
-Interpretá y priorizá SOLO el contexto real del clip: "{contexto}".
-Si el contexto menciona una situación específica (ej. "me gankearon", "Jax 1v2", "fail de flash"), el gancho DEBE basarse en eso.
-PROHIBIDO inventar jugadas, campeones o hechos que no estén en el contexto/transcripción.
-PROHIBIDO devolver frases pasivas genéricas ("Seguime para más contenido") o descripciones planas ("Campeón vs Campeón").
-
-Referencia de ESTILO (priorizar preguntas cortas de debate o bando A vs. B que generen comentarios; imitar ritmo, NO copiar literalmente):
-- "¿Acá me regalé o el jungla durmió?"
-- "¿Qué elo le das a esto?"
-- "¿Skill issue o champ roto?"
-- "¿La peleabas o te ibas?"
-- "¿Flasheabas ahí o te la bancabas?"
-
-Reglas:
-- Generá ganchos de máximo 34 caracteres en español LATAM (priorizando preguntas cortas de debate o bando A vs. B).
-- Si existe Biblioteca de estilo del canal abajo, adoptá de forma natural su tono y muletillas sin copiar frases palabra por palabra.
-- No uses llamadas pasivas ("Seguime para más", "Suscribite", "Votá abajo", "Comentá abajo") ni encuestas robóticas ("1 o 2", "A o B").
-- Ortografía correcta en español: SIEMPRE con tildes y signos de apertura '¿' y '¡' en preguntas y exclamaciones.
-- Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video).
-- Devolvé exactamente {cantidad} opciones nuevas y distintas entre sí, una por línea, sin numeración.
-"""
+PROMPT_FEW_SHOT = (
+    _prompts_copy.PLANTILLA_PROMPT_GANCHOS
+    if _prompts_copy is not None
+    else (
+        "Sos editor de clips verticales gamer (TikTok/Shorts) en español coloquial.\n"
+        'Contexto real: "{contexto}". Devolvé {cantidad} opciones distintas (4-6 palabras, máx 34 chars), una por línea.\n'
+    )
+)
 
 
 _INTERROGATIVOS_INICIO = {
@@ -2376,7 +2465,7 @@ def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_
 
     semilla = random.randint(1, 9999)
     prompt = (
-        PROMPT_FEW_SHOT.format(contexto=contexto or "jugada de LoL", cantidad=cantidad)
+        PROMPT_FEW_SHOT.format(contexto=contexto or "jugada de gaming", cantidad=cantidad)
         + (f"\nBiblioteca de estilo personalizada del canal:\n{bloque_estilo_tit}\n" if bloque_estilo_tit else "")
         + f"\nSemilla: {semilla}\n"
         + user_text

@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.7.4"
+APP_VERSION = "4.7.5"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.7.5": (
+        "Copy gamer más natural (5 arquetipos), micro-CTAs de debate y contador n/34",
+        [
+            "Los títulos, ganchos y CTAs ahora usan 5 arquetipos gamer en español rioplatense natural (1ª/2ª persona), con el estilo de tu canal integrado también al procesar en lote y sin clichés de marketing ni encuestas robóticas.",
+            "Soporte agnóstico mejorado para otros juegos (sin agregar '| LoL' en Valorant/TFT/genérico) y recorte seguro para que ninguna pregunta quede cortada a medias.",
+            "Galería suma contadores en vivo (n/34) para Gancho y CTA y un margen más limpio entre el gancho superior y la marca de agua en 9:16.",
+        ],
+    ),
     "4.7.4": (
         "Fix de títulos rechazados en YouTube (invalidTitle) y sincronización YouTube/TikTok",
         [

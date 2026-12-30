@@ -479,3 +479,55 @@ def test_config_persiste_whisper_y_filtra_presets_y_mojibake(tmp_path, monkeypat
     _recorrer(cfg_ui["vista"])
 
 
+def test_galeria_contadores_overlay_34(tmp_path):
+    import json
+    from unittest.mock import MagicMock
+    from ui import galeria, tema
+
+    page = MagicMock()
+    page.update = lambda *a, **k: None
+    page.overlay = []
+    ctx = {
+        "page": page,
+        "config": {},
+        "log_fn": lambda *a, **k: None,
+        "dispatch_ui_fn": lambda fn: fn(),
+        "TIENE_VIDEO": False,
+        "SIN_VENTANA": 0,
+        "escanear_clips": lambda: [],
+        "clips_dir_fn": lambda: tmp_path / "Clips_Listos",
+        "cola_dir_fn": lambda: tmp_path / "Clips_Para_Publicar",
+        "registro_path_fn": lambda: tmp_path / "publicaciones.json",
+        "abrir_en_explorador": lambda *a, **k: None,
+        "ubicar_binario_edicion": lambda n: n,
+        "obtener_duracion_video_edicion": lambda *a, **k: 20.0,
+        "recortar_video_clip": lambda *a, **k: None,
+        "enviar_clip_a_cola_fn": lambda *a, **k: None,
+        "mtime_fn": lambda *a, **k: 0.0,
+        "leer_json_dict": lambda p, *a, **k: json.loads(Path(p).read_text(encoding="utf-8")) if Path(p).is_file() else {},
+        "leer_titulo_metadata_txt": lambda *a, **k: "",
+        "extraer_campeon_clip_galeria": lambda *a, **k: "Jax",
+        "formatear_clip_legible": lambda *a, **k: (1, "#01", "Clip"),
+    }
+    vista = galeria.construir_vista_galeria(ctx)
+    ed = vista["overlay_editor"]
+    assert ed["gancho_contador"].value == "0/34"
+    assert ed["cta_contador"].value == "0/34"
+
+    ed["gancho_input"].value = "a" * 28
+    ed["cta_input"].value = "b" * 28
+    ed["actualizar_preview"]()
+    assert ed["gancho_contador"].value == "28/34"
+    assert ed["gancho_contador"].color == tema.MUTED
+    assert ed["cta_contador"].value == "28/34"
+    assert ed["cta_contador"].color == tema.MUTED
+
+    ed["gancho_input"].value = "a" * 38
+    ed["cta_input"].value = "b" * 38
+    ed["actualizar_preview"]()
+    assert ed["gancho_contador"].value == "38/34"
+    assert ed["gancho_contador"].color == tema.RED
+    assert ed["cta_contador"].value == "38/34"
+    assert ed["cta_contador"].color == tema.RED
+
+

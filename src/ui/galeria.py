@@ -168,13 +168,28 @@ def construir_vista_galeria(ctx: dict) -> dict:
         height=40,
         expand=True,
     )
+    _MAX_CHARS_OVERLAY_GAL = 34
     gancho_edit_input = campo(
         "Gancho inicial (video)",
         hint_text="Texto que aparece al principio del video (sin emojis)",
+        expand=True,
     )
     cta_edit_input = campo(
         "CTA de cierre (video)",
         hint_text="Texto que aparece al final del video (sin emojis)",
+        expand=True,
+    )
+    gancho_contador_lbl = ft.Text(
+        f"0/{_MAX_CHARS_OVERLAY_GAL}",
+        size=11,
+        weight=ft.FontWeight.W_600,
+        color=MUTED,
+    )
+    cta_contador_lbl = ft.Text(
+        f"0/{_MAX_CHARS_OVERLAY_GAL}",
+        size=11,
+        weight=ft.FontWeight.W_600,
+        color=MUTED,
     )
     gal_chips_overlay_lbl = ft.Text("Ideas de gancho:", size=11, color=MUTED, visible=False)
     gal_chips_overlay = ft.Row(wrap=True, spacing=6, run_spacing=6)
@@ -220,7 +235,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         overflow=ft.TextOverflow.ELLIPSIS,
     )
     preview_916_gancho_banner = ft.Container(
-        top=100,
+        top=118,
         left=8,
         right=8,
         visible=False,
@@ -289,6 +304,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
         preview_916_gancho_banner.visible = bool(g_val)
         preview_916_cta_txt.value = c_val
         preview_916_cta_pill.visible = bool(c_val)
+        n_g = len(g_val)
+        gancho_contador_lbl.value = f"{n_g}/{_MAX_CHARS_OVERLAY_GAL}"
+        gancho_contador_lbl.color = RED if n_g > _MAX_CHARS_OVERLAY_GAL else MUTED
+        n_c = len(c_val)
+        cta_contador_lbl.value = f"{n_c}/{_MAX_CHARS_OVERLAY_GAL}"
+        cta_contador_lbl.color = RED if n_c > _MAX_CHARS_OVERLAY_GAL else MUTED
         if e is not None:
             try:
                 page.update()
@@ -795,10 +816,36 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 ft.Column(
                     [
                         gal_desc_input,
-                        gancho_edit_input,
+                        ft.Row(
+                            [
+                                gancho_edit_input,
+                                ft.Container(
+                                    bgcolor=SURFACE_ALT,
+                                    border=ft.Border.all(1, BORDER),
+                                    border_radius=6,
+                                    padding=ft.Padding.symmetric(horizontal=7, vertical=3),
+                                    content=gancho_contador_lbl,
+                                ),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
                         gal_chips_overlay_lbl,
                         gal_chips_overlay,
-                        cta_edit_input,
+                        ft.Row(
+                            [
+                                cta_edit_input,
+                                ft.Container(
+                                    bgcolor=SURFACE_ALT,
+                                    border=ft.Border.all(1, BORDER),
+                                    border_radius=6,
+                                    padding=ft.Padding.symmetric(horizontal=7, vertical=3),
+                                    content=cta_contador_lbl,
+                                ),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
                         gal_chips_cta_lbl,
                         gal_chips_cta,
                         ft.Row([btn_generar_ideas_edit, btn_rerender_gancho], spacing=8, run_spacing=8, wrap=True),
@@ -4792,6 +4839,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
             "btn_quitar": btn_quitar_hab,
             "btn_elegir_vod": btn_elegir_vod_hab,
             "actualizar_estado": _actualizar_estado_habilidades_gal,
+        },
+        "overlay_editor": {
+            "gancho_input": gancho_edit_input,
+            "cta_input": cta_edit_input,
+            "gancho_contador": gancho_contador_lbl,
+            "cta_contador": cta_contador_lbl,
+            "preview_gancho": preview_916_gancho_txt,
+            "preview_cta": preview_916_cta_txt,
+            "actualizar_preview": _actualizar_preview_overlay_916,
         },
     }
 

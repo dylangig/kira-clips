@@ -27,6 +27,11 @@ try:
 except Exception:
     _banco_estilo = None
 
+try:
+    import prompts_copy as _prompts_copy
+except Exception:
+    _prompts_copy = None
+
 
 from config_utils import (
     BASE_DIR,
@@ -47,18 +52,18 @@ _DEFAULTS = {
 def _cta_overlay_para_jugada(jugada):
     j = str(jugada or "").lower()
     if "solo" in j or "1v1" in j:
-        return "¿Lo peleabas o te ibas? 1 o 2"
+        return "¿La peleabas o te ibas?"
     if "double" in j or "triple" in j or "quadra" in j or "penta" in j or "ace" in j or "multi" in j:
-        return "Nota del 1 al 10 abajo"
+        return "¿Outplay o la regaló el rival?"
     if "baron" in j or "drag" in j or "heraldo" in j or "objet" in j or "robo" in j or "steal" in j:
-        return "¿Robo limpio o sucio? A o B"
+        return "¿Robo limpio o error rival?"
     if "reaccion" in j or "graciosa" in j or "risa" in j:
-        return "¿Te reíste? 1 o 2"
+        return "¿Te pasó alguna vez?"
     if "fail" in j or "muerte" in j or "muri" in j:
-        return "¿Culpa de quién? A, B o C"
+        return "¿Culpa del equipo o mal jugada?"
     if "team" in j or "pelea" in j or "fight" in j:
-        return "¿Flash o te quedabas? 1 o 2"
-    return "¿Lo peleabas o te ibas? 1 o 2"
+        return "¿Flasheabas ahí o te la bancabas?"
+    return "¿Outplay o la regaló el rival?"
 
 # Lista de campeones conocidos de League of Legends (nombres canónicos).
 _CHAMPIONS = [
@@ -93,9 +98,15 @@ _ENFOQUES = [
 ]
 
 _PROHIBIDOS = (
-    "no vas a creer", "increíble jugada", "increible jugada",
-    "en el clip se escucha", "jugada destacada con", "ejecución limpia y sin errores",
-    "asi se gana la partida", "así se gana la partida",
+    (_prompts_copy.CLICHES_COPY_PROHIBIDOS + _prompts_copy.FRASES_CORPORATIVAS_PROHIBIDAS)
+    if _prompts_copy is not None
+    else (
+        "no vas a creer", "increíble jugada", "increible jugada",
+        "en el clip se escucha", "jugada destacada con", "ejecución limpia y sin errores",
+        "asi se gana la partida", "así se gana la partida",
+        "vale la pena", "descubrí cómo", "descubri como",
+        "en este video verás", "en este video veras", "el secreto para",
+    )
 )
 
 # Error de IA más reciente (para diagnóstico en la UI)
@@ -674,19 +685,34 @@ def construir_titulo_youtube(
     historial=None,
     base_dir=None,
     alternativas=None,
+    perfil_juego=None,
+    config=None,
 ) -> str:
     eff_base = Path(base_dir) if base_dir is not None else _base_dir()
     if _titulos_ia is not None and hasattr(_titulos_ia, "construir_titulo_youtube"):
-        return _titulos_ia.construir_titulo_youtube(
-            campeon=campeon,
-            jugada=jugada,
-            gancho=gancho,
-            max_len=max_len,
-            historial=historial,
-            base_dir=eff_base,
-            alternativas=alternativas,
-        )
-    return generar_titulo_yt_unificado(campeon, jugada, gancho, max_len=max_len)
+        try:
+            return _titulos_ia.construir_titulo_youtube(
+                campeon=campeon,
+                jugada=jugada,
+                gancho=gancho,
+                max_len=max_len,
+                historial=historial,
+                base_dir=eff_base,
+                alternativas=alternativas,
+                perfil_juego=perfil_juego,
+                config=config,
+            )
+        except TypeError:
+            return _titulos_ia.construir_titulo_youtube(
+                campeon=campeon,
+                jugada=jugada,
+                gancho=gancho,
+                max_len=max_len,
+                historial=historial,
+                base_dir=eff_base,
+                alternativas=alternativas,
+            )
+    return generar_titulo_yt_unificado(campeon, jugada, gancho, max_len=max_len, perfil_juego=perfil_juego, config=config)
 
 
 def _es_hashtag_valido_gc(tag, incluir_shorts: bool = True) -> bool:
@@ -714,24 +740,34 @@ def _normalizar_hashtag_gc(tag) -> str:
     return f"#{cuerpo}" if cuerpo else ""
 
 
-def generar_titulo_yt_unificado(campeon, jugada, gancho="", max_len=70):
+def generar_titulo_yt_unificado(campeon, jugada, gancho="", max_len=70, perfil_juego=None, config=None):
     if _titulos_ia is not None:
         try:
-            return _titulos_ia.generar_titulo_yt(campeon, jugada, gancho, max_len=max_len)
+            return _titulos_ia.generar_titulo_yt(
+                campeon, jugada, gancho, max_len=max_len, perfil_juego=perfil_juego, config=config
+            )
+        except TypeError:
+            try:
+                return _titulos_ia.generar_titulo_yt(campeon, jugada, gancho, max_len=max_len)
+            except Exception:
+                pass
         except Exception:
             pass
     champ = (campeon or "").strip()
     jug = (jugada or "").strip()
     g = (gancho or "").strip()
+    sufijo = _prompts_copy.sufijo_youtube_perfil(perfil_juego=perfil_juego, config=config) if _prompts_copy is not None else "LoL"
+    pipe_suf = f" | {sufijo}" if sufijo else ""
+    en_suf = f" en {sufijo}" if sufijo else ""
     if champ:
-        base = f"{champ} {jug}: {g} | LoL" if g else f"{champ} {jug} | LoL"
+        base = f"{champ} {jug}: {g}{pipe_suf}" if g else f"{champ} {jug}{pipe_suf}"
     else:
-        base = f"{jug} en LoL: {g}" if g else f"{jug} en LoL"
-    if len(base) > max_len and " | LoL" in base:
-        base = base.replace(" | LoL", "")
+        base = f"{jug}{en_suf}: {g}" if g else f"{jug}{en_suf}"
+    if len(base) > max_len and pipe_suf and pipe_suf in base:
+        base = base.replace(pipe_suf, "").strip()
     if len(base) > max_len and g:
-        base = f"{champ} {jug} | LoL" if champ else f"{jug} en LoL"
-    return base
+        base = f"{champ} {jug}{pipe_suf}" if champ else f"{jug}{en_suf}"
+    return base.strip()
 
 
 def generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, jugada_palabras_override=None, hashtags=None):
@@ -1095,38 +1131,18 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases, historial=
     """Intenta IA en cascada. Devuelve (lista_parseada, nombre_proveedor) o (None, None)."""
     global ultimo_error_ia
     ultimo_error_ia = ""
-    prompt = (
-        "Sos un streamer de League of Legends de LAS subiendo TUS PROPIOS clips a YouTube Shorts y TikTok. "
-        "Escribí en PRIMERA PERSONA natural (ej. 'me entra a base y lo borro', 'me quisieron divear', 'le meto la R'), "
-        "como hablarías en tu stream con tus viewers.\n"
-        "Devolvé SOLO un JSON válido: un array de exactamente 3 objetos con claves: "
-        "enfoque, titulo_yt, gancho_tiktok, descripcion_corta, cta_debate.\n"
-        "- Los 3 enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Jugada\", \"Humor / Reacción\".\n"
-        "- Variá los ángulos reales entre: desventaja (1v2/gank/1 de vida), apuesta (¿la peleabas o te ibas?), "
-        "error/polémica (¿skill issue o champ roto? / regalo), y reacción (se descontroló en segundos).\n"
-        "- titulo_yt: título corto y picante para YouTube Shorts (máx 58 chars, sin hashtags ni emojis). "
-        "Si mencionás tu campeón, solo una vez.\n"
-        "- gancho_tiktok: 1 línea ultra corta y directa para TikTok DISTINTA a titulo_yt (máx 45 chars, sin '| LoL', sin hashtags).\n"
-        "- descripcion_corta: OPCIONAL, 1 frase muy corta en primera persona (máx 60 chars) o cadena vacía \"\" si el título ya dice todo. "
-        "PROHIBIDO relatar la jugada como periodista o narrador en tercera persona (ej. 'el simio lo borró en plena pelea', 'entró confiado a la base enemiga').\n"
-        "- cta_debate: 1 pregunta o remate seco y natural (máx 38 chars, prohibido formato encuesta '1 o 2' / 'A o B').\n"
-        "- Basate EXCLUSIVAMENTE en el campeón, la jugada, la racha y la transcripción/contexto real del clip. "
-        "PROHIBIDO inventar jugadas, campeones o hechos que no estén en el contexto.\n"
-        "- Usá de forma natural el perfil de voz y estilo del canal (si aparece abajo) sin sonar robótico ni copiar frases literales.\n"
-        "- Prohibido clichés: \"No vas a creer\", \"Increíble jugada\", \"En el clip se escucha\", "
-        "\"Jugada destacada con\", \"ejecución limpia y sin errores\", \"así se gana la partida\".\n"
-        "- No incluyas hashtags ni URLs en ningún campo."
-    )
+    hist_bloque = ""
     if isinstance(historial, dict):
         evitar_rec = (list(historial.get("titulos") or [])[-6:] + list(historial.get("ganchos") or [])[-6:])
         if evitar_rec:
-            prompt += (
-                "\n- PROHIBIDO repetir o usar la misma plantilla gramatical que estos últimos clips publicados: "
+            hist_bloque = (
+                "- PROHIBIDO repetir o usar la misma plantilla gramatical que estos últimos clips publicados: "
                 + " | ".join(dict.fromkeys(evitar_rec))
             )
             if _titulos_ia is not None and hasattr(_titulos_ia, "elegir_siguiente_angulo"):
-                prompt += f"\n- Ángulo prioritario para rotar ahora: {_titulos_ia.elegir_siguiente_angulo(historial)}."
+                hist_bloque += f"\n- Ángulo prioritario para rotar ahora: {_titulos_ia.elegir_siguiente_angulo(historial)}."
     perfil_voz = {}
+    estilo_bloque = ""
     if _banco_estilo is not None:
         try:
             if hasattr(_banco_estilo, "cargar_banco_estilo"):
@@ -1135,9 +1151,25 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases, historial=
             if hasattr(_banco_estilo, "construir_bloque_estilo_prompt"):
                 _blq = _banco_estilo.construir_bloque_estilo_prompt(n_ganchos=5, n_ctas=4, n_refs=4)
                 if _blq:
-                    prompt += "\n\nBiblioteca de estilo personalizada del canal (adoptar tono y ritmo, NO copiar literal):\n" + _blq
+                    estilo_bloque = "Biblioteca de estilo personalizada del canal (adoptar tono y ritmo, NO copiar literal):\n" + _blq
         except Exception:
             pass
+    perfil_opt = cfg.get("perfil_juego") if isinstance(cfg, dict) else None
+    if _prompts_copy is not None:
+        prompt = _prompts_copy.construir_prompt_opciones_copy(
+            historial_bloque=hist_bloque,
+            estilo_bloque=estilo_bloque,
+            perfil_juego=perfil_opt,
+        )
+    else:
+        prompt = (
+            "Sos streamer gamer subiendo TUS clips (TikTok/Shorts) en español coloquial (1ª persona).\n"
+            "Devolvé SOLO array JSON de 3 objetos con: enfoque, titulo_yt, gancho_tiktok, descripcion_corta, cta_debate.\n"
+        )
+        if hist_bloque:
+            prompt += hist_bloque
+        if estilo_bloque:
+            prompt += "\n\n" + estilo_bloque
     user = json.dumps({
         "estilo": estilo,
         "perfil_voz": {
@@ -1240,51 +1272,52 @@ def _armar_hashtags(cfg, campeon, jugada="", incluir_shorts=True, campeon_fuente
 
 _VARIANTES_TITULO_POR_ANGULO = {
     "apuesta": (
-        "¿La peleabas ahí o te ibas con {base}?",
+        "¿La peleabas ahí o te ibas{con_base}?",
         "¿Flasheabas o te la bancabas en ese {jugada}?",
-        "Todo o nada en ese {jugada} con {base}",
+        "Todo o nada en ese {jugada}{con_base}",
     ),
     "desventaja": (
-        "Al límite en {jugada} con {base} y se da vuelta",
-        "1 de vida en ese {jugada} con {base}",
-        "Me caen con todo y {base} lo da vuelta",
+        "Al límite en {jugada}{con_base} y se da vuelta",
+        "Poca vida en ese {jugada}{con_base}",
+        "Me caen con todo y lo doy vuelta{con_base}",
     ),
     "error_polemica": (
-        "¿Skill issue o {base} está roto en ese {jugada}?",
-        "¿Acá me regalé o salió redondo con {base}?",
-        "¿Qué elo le das a este {jugada} con {base}?",
+        "¿Outplay o la regaló el rival en {jugada}?",
+        "¿Acá me regalé o salió redondo{con_base}?",
+        "¿Culpa del equipo o mal jugada en {jugada}?",
     ),
     "reaccion": (
-        "Esto se descontroló en segundos con {base}",
-        "Ni yo entendí cómo salió ese {jugada} con {base}",
-        "Lo borré en medio segundo: {jugada} con {base}",
+        "Esto se descontroló en segundos{con_base}",
+        "Ni yo entendí cómo salió ese {jugada}",
+        "Lo borré en medio segundo: {jugada}{con_base}",
     ),
 }
 
 _VARIANTES_HOOK_POR_ANGULO = {
     "apuesta": (
         "¿La peleabas ahí o te ibas?",
-        "¿Flasheabas o te la bancabas con {base}?",
+        "¿Flasheabas o te la bancabas?",
     ),
     "desventaja": (
-        "Al límite de vida y {base} lo da vuelta.",
-        "Contra todos y {base} no cae.",
+        "Poca vida y la doy vuelta.",
+        "Contra todos y no caigo.",
     ),
     "error_polemica": (
-        "¿Skill issue o {base} está roto?",
+        "¿Outplay o la regaló el rival?",
         "¿Me regalé o salió perfecto?",
     ),
     "reaccion": (
-        "Esto se descontroló en segundos con {base}.",
-        "Ni yo entendí cómo zafé con {base}.",
+        "Esto se descontroló en segundos.",
+        "Ni yo entendí cómo zafé ahí.",
     ),
 }
 
 
 def _elegir_variante_no_repetida(plantillas: tuple[str, ...], base: str, jugada: str, historial: dict | None, usados: set[str]) -> str:
     j_limpia = re.sub(r"_+", " ", (jugada or "").strip()) or "duelo"
+    con_base = f" con {base}" if base else ""
     for tpl in plantillas:
-        cand = tpl.format(base=base, jugada=j_limpia).strip()
+        cand = tpl.format(base=base, con_base=con_base, jugada=j_limpia).strip()
         cand = re.sub(r"\s+", " ", cand)
         if cand.lower() in usados:
             continue
@@ -1293,12 +1326,12 @@ def _elegir_variante_no_repetida(plantillas: tuple[str, ...], base: str, jugada:
                 if _titulos_ia.es_copy_repetido_o_similar(cand, historial):
                     continue
         return cand
-    cand_fb = plantillas[0].format(base=base, jugada=j_limpia).strip()
+    cand_fb = plantillas[0].format(base=base, con_base=con_base, jugada=j_limpia).strip()
     return re.sub(r"\s+", " ", cand_fb)
 
 
 def _titulo_local(enfoque, campeon, manual, jugada, angulo: str = "", historial: dict | None = None, usados: set[str] | None = None) -> str:
-    base = campeon if campeon else (manual if manual else "mi campeón")
+    base = campeon if campeon else (manual if manual else "")
     j = re.sub(r"_+", " ", (jugada or "").strip())
     usados_eff = usados if usados is not None else set()
     if not angulo:
@@ -1320,7 +1353,7 @@ def _titulo_local(enfoque, campeon, manual, jugada, angulo: str = "", historial:
 
 
 def _hook_local(enfoque, campeon, manual, jugada, angulo: str = "", historial: dict | None = None, usados: set[str] | None = None) -> str:
-    base = campeon if campeon else (manual if manual else "mi campeón")
+    base = campeon if campeon else (manual if manual else "")
     j = re.sub(r"_+", " ", (jugada or "").strip())
     usados_eff = usados if usados is not None else set()
     if not angulo:
@@ -1360,7 +1393,7 @@ def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, ra
         titulo_base = _titulo_local(enfoque, campeon, manual, jugada, angulo=ang, historial=historial, usados=usados_tit)
         usados_tit.add(titulo_base.lower())
         titulo = _limpiar_titulo_ia_yt(
-            generar_titulo_yt_unificado(campeon, jugada, titulo_base),
+            generar_titulo_yt_unificado(campeon, jugada, titulo_base, perfil_juego=cfg.get("perfil_juego"), config=cfg),
             campeon,
             jugada,
         )
@@ -1438,10 +1471,10 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="", histor
             and hasattr(_titulos_ia, "es_copy_repetido_o_similar")
             and _titulos_ia.es_copy_repetido_o_similar(titulo_raw, historial)
         )
-        if not titulo_raw or any(b in titulo_raw.lower() for b in _PROHIBIDOS) or es_rep_tit or titulo_raw.lower() in usados_tit:
+        if not titulo_raw or (_prompts_copy.es_frase_prohibida_copy(titulo_raw) if _prompts_copy is not None else any(b in titulo_raw.lower() for b in _PROHIBIDOS)) or es_rep_tit or titulo_raw.lower() in usados_tit:
             tb = _titulo_local(enfoque, campeon, manual, jugada, angulo=ang_fallback, historial=historial, usados=usados_tit)
             titulo = _limpiar_titulo_ia_yt(
-                generar_titulo_yt_unificado(campeon, jugada, tb),
+                generar_titulo_yt_unificado(campeon, jugada, tb, perfil_juego=cfg.get("perfil_juego"), config=cfg),
                 campeon,
                 jugada,
             )
@@ -1457,18 +1490,23 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="", histor
             and hasattr(_titulos_ia, "es_copy_repetido_o_similar")
             and _titulos_ia.es_copy_repetido_o_similar(gancho_tk, historial)
         )
-        if not gancho_tk or any(b in gancho_tk.lower() for b in _PROHIBIDOS) or es_rep_hook or gancho_tk.lower() in usados_hook:
+        if not gancho_tk or (_prompts_copy.es_frase_prohibida_copy(gancho_tk) if _prompts_copy is not None else any(b in gancho_tk.lower() for b in _PROHIBIDOS)) or es_rep_hook or gancho_tk.lower() in usados_hook:
             gancho_tk = _hook_local(enfoque, campeon, manual, jugada, angulo=ang_fallback, historial=historial, usados=usados_hook)
         else:
             gancho_tk = _limpiar_titulo_ia_yt(gancho_tk, campeon, jugada, max_len=60)
         usados_hook.add(gancho_tk.lower())
 
         desc_corta = str(item.get("descripcion_corta") or "").strip()
-        if any(b in desc_corta.lower() for b in _PROHIBIDOS):
+        if (_prompts_copy.es_frase_prohibida_copy(desc_corta) if _prompts_copy is not None else any(b in desc_corta.lower() for b in _PROHIBIDOS)):
             desc_corta = ""
 
         cta_debate = str(item.get("cta_debate") or "").strip()
-        if not cta_debate or any(b in cta_debate.lower() for b in ("1 o 2", "a o b", "lo peleabas o te ibas")):
+        cta_invalido = (
+            _prompts_copy.es_cta_prohibido(cta_debate)
+            if _prompts_copy is not None
+            else any(b in cta_debate.lower() for b in ("1 o 2", "a o b", "lo peleabas o te ibas", "suscribite", "seguime para"))
+        )
+        if not cta_debate or cta_invalido:
             cta_debate = _cta_desde_banco_o_jugada(jugada, idx=i, historial=historial)
         cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
 
@@ -1678,6 +1716,8 @@ def generar_copy_clip(contexto, estilo="mixto", config=None, base_dir=None, hist
         gancho=gancho,
         historial=hist_copy,
         base_dir=base_dir,
+        perfil_juego=cfg.get("perfil_juego"),
+        config=cfg,
     )
 
     descripcion_yt = generar_descripcion_yt_unificada(
