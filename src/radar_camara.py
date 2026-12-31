@@ -27,13 +27,13 @@ import numpy as np
 # --- Reutilizar constantes de config_utils.py (sin ciclo de importación con main.py) ---
 try:
     from config_utils import (
-        FFMPEG, GAME_CROP, GAME_H, GAME_W, SUBPROCESS_CREATIONFLAGS, RADAR_SEGUIR_DANO,
+        FFMPEG, GAME_CROP, GAME_H, GAME_W, GAME_Y, SUBPROCESS_CREATIONFLAGS, RADAR_SEGUIR_DANO,
     )
 except Exception:  # pragma: no cover - fallback para ejecución aislada
     FFMPEG = os.environ.get("FFMPEG_BIN") or "ffmpeg"
-    GAME_W, GAME_H = 1728, 972
+    GAME_W, GAME_H = 1728, 944
     GAME_X = (1920 - GAME_W) // 2
-    GAME_Y = 50
+    GAME_Y = 20
     GAME_CROP = f"{GAME_W}:{GAME_H}:{GAME_X}:{GAME_Y}"
     SUBPROCESS_CREATIONFLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     RADAR_SEGUIR_DANO = os.environ.get("RADAR_SEGUIR_DANO", "1") == "1"
@@ -282,9 +282,14 @@ def detectar_barras(frame_rgb):
             if y + h > alto * HUD_FRACCION_INFERIOR:
                 continue
             roi = mask[y:y + h, x:x + w]
+            fill_ratio = float(roi.mean())
             col_counts = roi.sum(axis=0)
             colored_cols = col_counts > 0
             if not colored_cols.any():
+                continue
+            col_fill = float(colored_cols.mean())
+            # Las barras de vida reales son rectángulos sólidos; descartar texto fragmentado (chat/HUD) unido por cierre morfológico.
+            if fill_ratio < 0.35 or col_fill < 0.60:
                 continue
             left = int(np.argmax(colored_cols))
             right = int(len(colored_cols) - 1 - np.argmax(colored_cols[::-1]))
@@ -390,8 +395,13 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
     frames_info = []      # lista de dict por cuadro analizado
     idx_frame = 0
     prev_global = None    # (dx_med, dy_med) del cuadro anterior
+    prev_bg = None        # frame gris reducido para desambiguar dashes vs saltos reales de cámara
+    franja_baja_y = int(GAME_H * 0.66)
 
     for t, frame in leer_frames(video_path, fps, inicio=inicio, duracion=duracion):
+        bg_small = cv2.resize(
+            cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY), (108, 60), interpolation=cv2.INTER_AREA
+        ).astype(np.float32)
         barras = detectar_barras(frame)
         # Convertir coords a escala original.
         for b in barras:
@@ -434,9 +444,10 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
             historial_barras.append([])
             idx_frame += 1
             prev_global = None
+            prev_bg = bg_small
             continue
 
-        # --- Paso A: detección de salto (sin límite de 40 px) ---
+        # --- Paso A: detección de salto (desambiguando dashes rápidos de `yo` vs saltos reales de cámara) ---
         dano_cuadro = []
         salto = False
         # Posición de yo previo.
@@ -447,10 +458,12 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
                 break
         yo_actual = mis_barras[0] if mis_barras else None
         desp_salto = None
+        salto_por_yo = False
         # Prioridad: barra "yo" presente en ambos cuadros consecutivos.
         if yo_prev is not None and yo_prev.get("perdido", 0) == 0 and yo_actual is not None:
             desp_salto = ((yo_actual["x"] - yo_prev["x"]) ** 2 +
                           (yo_actual["y"] - yo_prev["y"]) ** 2) ** 0.5
+            salto_por_yo = True
         elif (tracked and barras and len(tracked) >= 3 and len(barras) >= 3
               and abs(len(tracked) - len(barras)) <= 1):
             cx_act = float(np.mean([b["x"] for b in barras]))
@@ -459,18 +472,53 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
             cy_prev = float(np.mean([tb["y"] for tb in tracked.values()]))
             desp_salto = ((cx_act - cx_prev) ** 2 + (cy_act - cy_prev) ** 2) ** 0.5
         if desp_salto is not None and desp_salto > SALTOS_UMBRAL_PX:
-            salto = True
+            if not salto_por_yo or prev_bg is None:
+                salto = True
+            else:
+                # Comprobar si el fondo global (o varias barras no-yo) saltaron realmente en bloque.
+                bg_salto = False
+                try:
+                    (sx_bg, sy_bg), resp_bg = cv2.phaseCorrelate(
+                        prev_bg[8:52, 12:96], bg_small[8:52, 12:96]
+                    )
+                    shift_orig = (
+                        (sx_bg * (GAME_W / 108.0)) ** 2 + (sy_bg * (GAME_H / 60.0)) ** 2
+                    ) ** 0.5
+                    if shift_orig > 90.0 and resp_bg > 0.12:
+                        bg_salto = True
+                except Exception:
+                    bg_salto = False
+                if not bg_salto:
+                    # Respaldo: al menos 2 barras no-yo se movieron coherentemente > 110 px en dirección similar
+                    dx_yo = float(yo_actual["x"] - yo_prev["x"])
+                    dy_yo = float(yo_actual["y"] - yo_prev["y"])
+                    norm_yo = max(1e-6, (dx_yo ** 2 + dy_yo ** 2) ** 0.5)
+                    no_yo_prev = [tb for tb in tracked.values() if tb["tipo"] != "yo" and tb.get("perdido", 0) == 0]
+                    no_yo_act = [b for b in barras if b["tipo"] != "yo"]
+                    coherentes = 0
+                    usados_ny = set()
+                    for tb in no_yo_prev:
+                        for bi_ny, bn in enumerate(no_yo_act):
+                            if bi_ny in usados_ny or bn["tipo"] != tb["tipo"]:
+                                continue
+                            vx = float(bn["x"] - tb["x"])
+                            vy = float(bn["y"] - tb["y"])
+                            dist_ny = (vx ** 2 + vy ** 2) ** 0.5
+                            if dist_ny > 110.0:
+                                cos_ang = (vx * dx_yo + vy * dy_yo) / (dist_ny * norm_yo)
+                                if cos_ang > 0.65:
+                                    coherentes += 1
+                                    usados_ny.add(bi_ny)
+                                    break
+                    if coherentes >= 2:
+                        bg_salto = True
+                salto = bg_salto
 
         if salto:
             saltos.append(t)
             tracked.clear()
             siguiente_id = 0
             prev_global = None
-            # saltar al siguiente cuadro sin evaluar daño
-            frames_info.append({"t": round(t, 4), "barras": barras_out if False else [],
-                              "dano": [], "salto": True, "yo_x": yo_x})
-            # barras_out se construye más abajo; reconstruir aquí mínimo
-            # Guardar barras con coords originales para detecciones.
             barras_out_salto = []
             for b in barras:
                 barras_out_salto.append({
@@ -478,12 +526,12 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
                     "x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"],
                     "salud": round(b["salud"], 3),
                 })
-            # sobrescribir último frames_info
-            frames_info[-1] = {"t": round(t, 4), "barras": barras_out_salto,
-                               "dano": [], "salto": True, "yo_x": yo_x}
+            frames_info.append({"t": round(t, 4), "barras": barras_out_salto,
+                                "dano": [], "salto": True, "yo_x": yo_x})
             historial_barras.append(barras_out_salto)
             idx_frame += 1
             prev_global = None
+            prev_bg = bg_small
             continue
 
         # --- Paso B: seguimiento normal (asociación con DIST_ASOC_PX) ---
@@ -526,11 +574,24 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
             asignaciones[bi] = tid
             usados.add(tid)
 
+        # Asociación directa para "yo" tras un dash/blink rápido (evita perder el track cuando d > DIST_ASOC_PX)
+        if yo_actual_sel is not None:
+            bi_yo = barras.index(yo_actual_sel)
+            if bi_yo not in asignaciones:
+                for tid, tb in tracked.items():
+                    if tb["tipo"] == "yo" and tid not in usados:
+                        asignaciones[bi_yo] = tid
+                        usados.add(tid)
+                        break
+
         nuevos_tracked = {}
+        estaticas_frame = set()
         for bi, b in enumerate(barras):
             if bi in asignaciones:
                 tid = asignaciones[bi]
                 tb = tracked[tid]
+                dx_t = abs(b["x"] - tb["x"])
+                dy_t = abs(b["y"] - tb["y"])
                 tb["x"] = b["x"]
                 tb["y"] = b["y"]
                 tb["w"] = b["w"]
@@ -540,6 +601,15 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
                 tb["perdido"] = 0
                 tb.setdefault("racha_dano", 0)
                 tb.setdefault("caida_acum", 0.0)
+                if tb["tipo"] == "enemigo" and b["y"] > franja_baja_y:
+                    if (dx_t + dy_t) <= 6:
+                        tb["frames_estatico"] = int(tb.get("frames_estatico", 0)) + 1
+                    elif (dx_t + dy_t) > 10:
+                        tb["frames_estatico"] = 0
+                    if int(tb.get("frames_estatico", 0)) >= 8:
+                        tb["es_estatico_hud"] = True
+                if tb.get("es_estatico_hud"):
+                    estaticas_frame.add(bi)
                 # Salud relativa basada en ventana deslizante de colored_w:
                 # inmune al fuego/partículas de fondo y capaz de detectar DoT (ulti de Rumble,
                 # quemaduras, etc.) donde la barra baja escalonadamente cada varios frames.
@@ -556,7 +626,7 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
                 hist_cw.append((t, float(cw)))
                 tb["hist_cw"] = hist_cw
 
-                if tb["tipo"] == "enemigo" and len(hist_cw) >= 3:
+                if tb["tipo"] == "enemigo" and not tb.get("es_estatico_hud") and len(hist_cw) >= 3:
                     anteriores = [pw for pt, pw in hist_cw if (t - pt) >= 0.12]
                     if anteriores:
                         ref_cw = max(anteriores)
@@ -592,6 +662,8 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
                     "perdido": 0,
                     "racha_dano": 0,
                     "caida_acum": 0.0,
+                    "frames_estatico": 0,
+                    "es_estatico_hud": False,
                 }
                 siguiente_id += 1
                 nuevos_tracked[tb["id"]] = tb
@@ -604,12 +676,15 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
 
         # Guardar barras con coords originales para detecciones.
         barras_out = []
-        for b in barras:
-            barras_out.append({
+        for bi, b in enumerate(barras):
+            b_entry = {
                 "tipo": b["tipo"],
                 "x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"],
                 "salud": round(b["salud"], 3),
-            })
+            }
+            if bi in estaticas_frame:
+                b_entry["estatico"] = True
+            barras_out.append(b_entry)
         frames_info.append({
             "t": round(t, 4),
             "barras": barras_out,
@@ -620,6 +695,7 @@ def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
         historial_barras.append(barras_out)
         idx_frame += 1
         prev_global = (med_dx, med_dy) if not salto else None
+        prev_bg = bg_small
 
     # Ancla suavizada de "yo" por cuadro (para trayectoria).
     # Construir serie de x de yo (interpolando huecos con último valor).
@@ -743,34 +819,64 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
                 return i
         return n - 1
 
-    # ── Serie base `yo_left` (con fallback a enemigos si `yo` sale de pantalla) ──
+    # ── Serie base `yo_interp` (interpola huecos cortos <= 1.4 s antes de caer a enemigos) ──
     if yo_series is None or len(yo_series) != n:
         yo_series = [None] * n
+
+    yo_raw: list[float | None] = []
+    for i in range(n):
+        fi = frames_info[i]
+        tiene_clave_yo = "yo_x" in fi
+        raw_yo = fi.get("yo_x") if tiene_clave_yo else yo_series[i]
+        if raw_yo is not None:
+            yo_raw.append(max(0.0, min(float(GAME_W), float(raw_yo))))
+        elif (not tiene_clave_yo) and yo_series[i] is not None:
+            yo_raw.append(max(0.0, min(float(GAME_W), float(yo_series[i]))))
+        else:
+            yo_raw.append(None)
+
+    yo_interp: list[float | None] = list(yo_raw)
+    i_scan = 0
+    while i_scan < n:
+        if yo_raw[i_scan] is not None:
+            i_scan += 1
+            continue
+        j_scan = i_scan
+        while j_scan < n and yo_raw[j_scan] is None:
+            j_scan += 1
+        if i_scan > 0 and j_scan < n:
+            t_prev = float(tiempos[i_scan - 1])
+            t_next = float(tiempos[j_scan])
+            gap_s = t_next - t_prev
+            if 0.0 < gap_s <= 1.4:
+                y0 = yo_raw[i_scan - 1]
+                y1 = yo_raw[j_scan]
+                if y0 is not None and y1 is not None:
+                    for k_gap in range(i_scan, j_scan):
+                        s_gap = (float(tiempos[k_gap]) - t_prev) / gap_s
+                        yo_interp[k_gap] = y0 + (y1 - y0) * smoothstep(s_gap)
+        i_scan = j_scan
 
     yo_left = []
     ultimo_yo_x = None
     for i in range(n):
         fi = frames_info[i]
-        tiene_clave_yo = "yo_x" in fi
-        raw_yo = fi.get("yo_x") if tiene_clave_yo else yo_series[i]
-
-        if raw_yo is not None:
-            raw_yo = max(0.0, min(float(GAME_W), float(raw_yo)))
-            ultimo_yo_x = raw_yo
-            target_x = raw_yo
+        val_y = yo_interp[i]
+        if val_y is not None:
+            ultimo_yo_x = val_y
+            target_x = val_y
         else:
-            # Si `yo` salió de pantalla (ej. cámara desbloqueada tirando ulti lejos),
-            # seguir el promedio de enemigos visibles en pantalla.
+            # Solo cuando el hueco excede 1.4 s (o al borde del clip): seguir enemigos visibles no estáticos.
             enemigos_x = [
                 max(0.0, min(float(GAME_W), float(b["x"])))
                 for b in (fi.get("barras") or [])
-                if isinstance(b, dict) and b.get("tipo") == "enemigo" and b.get("x") is not None
+                if isinstance(b, dict)
+                and b.get("tipo") == "enemigo"
+                and not b.get("estatico")
+                and b.get("x") is not None
             ]
             if enemigos_x:
                 target_x = float(np.mean(enemigos_x))
-            elif (not tiene_clave_yo) and yo_series[i] is not None:
-                target_x = max(0.0, min(float(GAME_W), float(yo_series[i])))
-                ultimo_yo_x = target_x
             elif ultimo_yo_x is not None:
                 target_x = ultimo_yo_x
             else:
@@ -788,14 +894,22 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
         s = sum(mags)
         return sum(xv * m for xv, m in zip(xs, mags)) / s if s > 0 else float(np.mean(xs))
 
-    def calcular_destino(target_x, yo_x_actual):
-        """Punto medio si yo y enemigo caben juntos con margen; si no, foco en enemigo."""
+    def calcular_destino(target_x, yo_x_actual, *, permitir_abandonar_yo: bool = True):
+        """Punto medio si yo y enemigo caben juntos con margen; fuera de momentos clave, mantiene a `yo` dentro."""
         MARGEN_CABEN = 80
+        MARGEN_YO_SEGURO = 140
         if yo_x_actual is not None:
             span = abs(target_x - yo_x_actual)
             if span <= ANCHO_VENTANA - 2 * MARGEN_CABEN:
                 mid = (target_x + yo_x_actual) / 2.0
                 return int(round(clamp(mid - ANCHO_VENTANA / 2.0)))
+            if not permitir_abandonar_yo:
+                if span > 850.0:
+                    return None
+                dest_e = clamp(target_x - ANCHO_VENTANA / 2.0)
+                lo_yo = yo_x_actual - (ANCHO_VENTANA - MARGEN_YO_SEGURO)
+                hi_yo = yo_x_actual - MARGEN_YO_SEGURO
+                return int(round(clamp(max(lo_yo, min(hi_yo, dest_e)))))
         return int(round(clamp(target_x - ANCHO_VENTANA / 2.0)))
 
     # ── Fusionar eventos de daño en episodios (sin cruzar saltos de cámara) ──
@@ -840,31 +954,39 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
         lista_destino.append((t_arrive, t_mantener_fin, fn_mantener))
         lista_destino.append((t_mantener_fin, t_return_fin, fn_retornar))
 
-    # 1. Momentos clave (prioridad máxima)
-    momentos_intervals = []
+    # 1. Momentos clave (prioridad máxima, fusionando momentos cercanos/solapados para evitar latigazos)
+    momentos_ord = []
     for m_raw in (momentos_rel or []):
         try:
-            m = float(m_raw)
+            momentos_ord.append(float(m_raw))
         except (TypeError, ValueError):
             continue
-        t_cast_start = m - CASTEO_INICIO_S
-        t_cast_end = m - CASTEO_FIN_S
-        t_imp_end = m + IMPACTO_FIN_S
+    momentos_ord.sort()
+    grupos_mom: list[list[float]] = []
+    for m_val in momentos_ord:
+        if not grupos_mom or (m_val - grupos_mom[-1][-1]) > 3.0:
+            grupos_mom.append([m_val])
+        else:
+            grupos_mom[-1].append(m_val)
+
+    momentos_intervals = []
+    for grp in grupos_mom:
+        m_ini = grp[0]
+        m_fin = grp[-1]
+        t_cast_start = m_ini - CASTEO_INICIO_S
+        t_cast_end = m_ini - CASTEO_FIN_S
+        t_imp_end = m_fin + IMPACTO_FIN_S
         t_return_end = t_imp_end + DURACION_VUELTA_S
 
         momentos_intervals.append((t_cast_start, t_return_end))
 
         evs_imp = [e for e in (dano_eventos or [])
                    if (t_cast_end - 0.5) <= float(e.get("t", 0)) <= (t_imp_end + 0.5)]
-        centroid = centroide_eventos(evs_imp)
 
         i_cast = max(0, min(n - 1, idx_de_tiempo(t_cast_start)))
-        yo_x_cast = ultimo_yo_x if ultimo_yo_x is not None else float(GAME_W) / 2.0
-        for ii in range(i_cast, min(i_cast + 5, n)):
-            val_y = frames_info[ii].get("yo_x") if "yo_x" in frames_info[ii] else yo_series[ii]
-            if val_y is not None:
-                yo_x_cast = float(val_y)
-                break
+        yo_x_cast = yo_interp[i_cast] if yo_interp[i_cast] is not None else (
+            ultimo_yo_x if ultimo_yo_x is not None else float(GAME_W) / 2.0
+        )
         yo_left_cast = clamp(yo_x_cast - ANCHO_VENTANA / 2.0)
 
         def _make_fn_casteo(ylc):
@@ -873,12 +995,52 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
             return fn
         tramos_mom.append((t_cast_start, t_cast_end, _make_fn_casteo(yo_left_cast)))
 
-        if centroid is not None:
-            dest = calcular_destino(centroid, yo_x_cast)
-            i_ret = max(0, min(n - 1, idx_de_tiempo(t_imp_end)))
-            yo_left_ret = yo_left[i_ret]
-            _agregar_tramo_completo(tramos_mom, t_cast_end, yo_left_cast, dest,
-                                    t_imp_end, t_return_end, yo_left_ret)
+        if evs_imp:
+            if len(grp) == 1:
+                # Momento único: mantener comportamiento limpio (incluso para ultis globales lejanas)
+                centroid = centroide_eventos(evs_imp)
+                dest = calcular_destino(centroid, yo_x_cast, permitir_abandonar_yo=True)
+                i_ret = max(0, min(n - 1, idx_de_tiempo(t_imp_end)))
+                yo_left_ret = yo_left[i_ret]
+                _agregar_tramo_completo(tramos_mom, t_cast_end, yo_left_cast, dest,
+                                        t_imp_end, t_return_end, yo_left_ret)
+            else:
+                # Múltiples kills/momentos fusionados: curva continua dinámica que sigue yo + daño local
+                def _make_fn_grupo(evs_g, ts, ta, tm, tr, yl_cast, t_imp_last):
+                    def _target_en(t_q):
+                        evs_loc = [e for e in evs_g if abs(float(e.get("t", 0.0)) - t_q) <= 1.25]
+                        ii = idx_de_tiempo(t_q)
+                        yo_q = yo_interp[ii]
+                        if evs_loc:
+                            c_loc = centroide_eventos(evs_loc)
+                            if c_loc is not None:
+                                d_loc = calcular_destino(c_loc, yo_q, permitir_abandonar_yo=True)
+                                if d_loc is not None:
+                                    # Si yo está visible, evitar dejarlo fuera del encuadre durante el grupo multi-kill
+                                    if yo_q is not None and abs(c_loc - yo_q) <= 780.0:
+                                        lo_y = yo_q - (ANCHO_VENTANA - 110)
+                                        hi_y = yo_q - 110
+                                        return float(clamp(max(lo_y, min(hi_y, float(d_loc)))))
+                                    return float(d_loc)
+                        return float(yo_left[ii])
+
+                    def fn_grp(t):
+                        if t < ta:
+                            dur = max(1e-9, ta - ts)
+                            return yl_cast + (_target_en(t) - yl_cast) * smoothstep((t - ts) / dur)
+                        if t < tm:
+                            return _target_en(t)
+                        dur = max(1e-9, tr - tm)
+                        ii_r = idx_de_tiempo(tm)
+                        return _target_en(tm) + (yo_left[ii_r] - _target_en(tm)) * smoothstep((t - tm) / dur)
+                    return fn_grp
+
+                t_arr = t_cast_end + DURACION_MOVIMIENTO_S
+                tramos_mom.append((
+                    t_cast_end,
+                    t_return_end,
+                    _make_fn_grupo(evs_imp, t_cast_end, t_arr, t_imp_end, t_return_end, yo_left_cast, t_imp_end),
+                ))
         else:
             def _fn_yo_momento(t):
                 ii = idx_de_tiempo(t)
@@ -891,7 +1053,7 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
                 return True
         return False
 
-    # 2. Episodios de daño (solo si seguir_dano=True y no cubiertos por momento)
+    # 2. Episodios de daño (solo si seguir_dano=True, no cubiertos por momento, política "Yo primero")
     if seguir_dano:
         ultimo_t_ret_ep = -1e9
         for ep in episodios:
@@ -906,14 +1068,19 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
             i0 = max(0, min(n - 1, idx_de_tiempo(t0)))
             yo_x_ep = None
             for ii in range(i0, min(i0 + 5, n)):
-                val_y = frames_info[ii].get("yo_x") if "yo_x" in frames_info[ii] else yo_series[ii]
-                if val_y is not None:
-                    yo_x_ep = float(val_y)
+                if yo_interp[ii] is not None:
+                    yo_x_ep = float(yo_interp[ii])
                     break
             if yo_x_ep is None:
                 yo_x_ep = yo_left[i0] + ANCHO_VENTANA / 2.0
 
-            dest = calcular_destino(target_x, yo_x_ep)
+            # Ignorar eventos aislados en extremos laterales irrelevantes cuando yo está lejos
+            if (target_x < 70.0 or target_x > GAME_W - 70.0) and abs(target_x - yo_x_ep) > 660.0:
+                continue
+
+            dest = calcular_destino(target_x, yo_x_ep, permitir_abandonar_yo=False)
+            if dest is None:
+                continue
             yo_left_ep = clamp(yo_x_ep - ANCHO_VENTANA / 2.0)
             if abs(dest - yo_left_ep) < 40:
                 continue
@@ -923,18 +1090,46 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
             t_return_fin = t_mantener_fin + DURACION_VUELTA_S
             ultimo_t_ret_ep = t_return_fin
 
-            i_ret = max(0, min(n - 1, idx_de_tiempo(t_mantener_fin)))
-            yo_left_ret = yo_left[i_ret]
-            _agregar_tramo_completo(tramos_ep, t_move_start, yo_left_ep, dest,
-                                    t_mantener_fin, t_return_fin, yo_left_ret)
+            t_arr_ep = t_move_start + DURACION_MOVIMIENTO_S
 
-    # ── Base en REPOSO: seguimiento ágil a `yo` (banda muerta 45 px, EMA 0.28) ──
+            def _make_fn_ep(ts, ta, tm, tr, ox, t_dest_x, yl_ep):
+                def _dest_dinamico(t_q):
+                    ii_q = idx_de_tiempo(t_q)
+                    yo_q = yo_interp[ii_q]
+                    if yo_q is not None:
+                        d_dyn = calcular_destino(t_dest_x, yo_q, permitir_abandonar_yo=False)
+                        if d_dyn is not None:
+                            return float(d_dyn)
+                        return float(clamp(yo_q - ANCHO_VENTANA / 2.0))
+                    return float(clamp(t_dest_x - ANCHO_VENTANA / 2.0))
+
+                def fn_ep(t):
+                    if t < ta:
+                        dur = max(1e-9, ta - ts)
+                        return ox + (_dest_dinamico(t) - ox) * smoothstep((t - ts) / dur)
+                    if t < tm:
+                        return _dest_dinamico(t)
+                    dur = max(1e-9, tr - tm)
+                    ii_r = idx_de_tiempo(tm)
+                    d_end = _dest_dinamico(tm)
+                    return d_end + (yo_left[ii_r] - d_end) * smoothstep((t - tm) / dur)
+                return fn_ep
+
+            tramos_ep.append((
+                t_move_start,
+                t_return_fin,
+                _make_fn_ep(t_move_start, t_arr_ep, t_mantener_fin, t_return_fin, yo_left_ep, target_x, yo_left_ep),
+            ))
+
+    # ── Base en REPOSO: seguimiento ágil con ganancia adaptativa (banda muerta 45 px) ──
     x = [0.0] * n
     x_reposo = ancla_inicial
     for i in range(n):
         yl = yo_left[i]
-        if abs(yl - x_reposo) > BANDA_MUERTA_YO_PX:
-            x_reposo = x_reposo + 0.28 * (yl - x_reposo)
+        diff = abs(yl - x_reposo)
+        if diff > BANDA_MUERTA_YO_PX:
+            alpha = 0.28 if diff <= 140.0 else min(0.65, 0.28 + (diff - 140.0) / 360.0)
+            x_reposo = x_reposo + alpha * (yl - x_reposo)
         x[i] = x_reposo
 
     # ── Aplicar primero episodios y luego momentos encima (prioridad garantizada) ──
@@ -951,7 +1146,7 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
                     break
                 x[i] = clamp(fn_val(t))
 
-    # ── Congelar durante saltos bruscos de cámara del juego ──
+    # ── Congelar brevemente durante saltos REALES y salir con rampa suave ──
     saltos_frames = set()
     for s in (saltos or []):
         ii = idx_de_tiempo(s)
@@ -962,9 +1157,28 @@ def calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, mome
         if 0 < i < n:
             x[i] = x[i - 1]
     for i in sorted(saltos_frames):
-        after = i + 1
-        if after < n and after not in saltos_frames:
-            x[after] = x[i] + 0.4 * (x[after] - x[i])
+        if i + 1 < n and (i + 1) not in saltos_frames:
+            x_hold = x[i]
+            for off, frac in ((1, 0.25), (2, 0.50), (3, 0.75)):
+                k = i + off
+                if k < n and k not in saltos_frames:
+                    x[k] = x_hold + frac * (x[k] - x_hold)
+
+    # ── Suavizado offline cero-fase ligero (ventana triangular radio 2 = ±0.13 s) ──
+    if n >= 5:
+        pesos = (1.0, 2.0, 3.0, 2.0, 1.0)
+        x_suave = list(x)
+        for i in range(n):
+            suma = 0.0
+            p_tot = 0.0
+            for off, w in zip((-2, -1, 0, 1, 2), pesos):
+                k = i + off
+                if 0 <= k < n:
+                    suma += x[k] * w
+                    p_tot += w
+            if p_tot > 0:
+                x_suave[i] = clamp(suma / p_tot)
+        x = x_suave
 
     return [max(0, min(MAX_IZQUIERDA, int(round(v)))) for v in x]
 
@@ -1126,7 +1340,7 @@ def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: i
             ini,
             ini + dur,
             extra={"fps": int(fps), "seguir_dano": sd_eff, "momentos_rel": moms_norm},
-            version=1,
+            version=2,
         )
         hit = _cache_analisis.cargar_cache_analisis(clave_rc)
         if isinstance(hit, dict) and isinstance(hit.get("puntos"), list):
@@ -1163,9 +1377,9 @@ def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: i
         return []
     puntos.sort(key=lambda p: p[0])
 
-    # Simplificar con RDP (tolerancia inicial 18 px, tope de 25 puntos para FFmpeg)
-    MAX_PUNTOS = 25
-    tol = 18.0
+    # Simplificar con RDP (tolerancia inicial 14 px, tope de 36 puntos para FFmpeg)
+    MAX_PUNTOS = 36
+    tol = 14.0
     clave = _simplificar_rdp_trayectoria(puntos, tol_px=tol)
     while len(clave) > MAX_PUNTOS and tol < 120.0:
         tol += 8.0

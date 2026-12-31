@@ -767,6 +767,144 @@ def test_habilidades_recast_con_vuelo_proyectil_akali_e1(tmp_path, monkeypatch):
     assert abs(casts[1]["t"] - 1.40) <= 0.05
 
 
+def test_habilidades_bloqueo_oscuro_cd_reset_y_cc_global(tmp_path, monkeypatch):
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    video = tmp_path / "vod.mp4"
+    video.write_bytes(b"v")
+    h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
+
+    def _pintar_slot(fr, tecla, bgr, top_gold=False):
+        sx, sy, sw, sh = habilidades_hud.SLOTS[tecla]
+        fr[sy:sy + sh, sx:sx + sw] = (30, 30, 30)
+        fr[sy + 2:sy + sh - 2, sx + 2:sx + sw - 2] = bgr
+        if top_gold:
+            y0 = max(0, sy - 4)
+            fr[y0:sy, sx + 2:sx + sw - 2] = (30, 200, 240)
+
+    e_lista = (200, 145, 70)   # brillante, no CD azul sólido (S/V altos)
+    e_flash = (230, 200, 30)   # salto de saturación
+    e_oscuro = (70, 50, 30)    # apagado sin CD azul (V<=75, ring bajo)
+    e_cd = (145, 80, 20)       # CD azul sólido
+    other_lista = (100, 165, 130)
+    other_cc = (25, 25, 195)   # rojo (X roja de CC/muerte)
+
+    # 1) Bloqueo oscuro -> CD azul (1 solo cast) -> reset a lista -> bloqueo oscuro -> reset sin CD (2º cast) -> 3er cast
+    frames = []
+    for i in range(95):
+        fr = np.full((h, w, 3), 20, dtype=np.uint8)
+        for tk in ("Q", "W", "R"):
+            _pintar_slot(fr, tk, other_lista)
+        if i < 10:
+            _pintar_slot(fr, "E", e_lista)
+        elif i == 10:
+            _pintar_slot(fr, "E", e_flash)
+        elif i < 20:
+            _pintar_slot(fr, "E", e_oscuro)
+        elif i < 32:
+            _pintar_slot(fr, "E", e_cd)        # NO debe duplicar cast
+        elif i < 42:
+            _pintar_slot(fr, "E", e_lista)     # reset por kill #1
+        elif i == 42:
+            _pintar_slot(fr, "E", e_flash)
+        elif i < 55:
+            _pintar_slot(fr, "E", e_oscuro)    # cast #2 (sin CD azul)
+        elif i < 65:
+            _pintar_slot(fr, "E", e_lista)     # reset por kill #2
+        elif i < 80:
+            _pintar_slot(fr, "E", e_oscuro)    # cast #3
+        else:
+            _pintar_slot(fr, "E", e_cd)        # NO debe duplicar cast
+        frames.append(fr)
+
+    arr = np.stack(frames, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr)
+    casts = habilidades_hud.detectar_casts(
+        video, 0.0, len(frames) / 20.0, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert [c["tecla"] for c in casts] == ["E", "E", "E"]
+    assert abs(casts[0]["t"] - 0.50) <= 0.10
+    assert abs(casts[1]["t"] - 2.10) <= 0.10
+    assert abs(casts[2]["t"] - 3.25) <= 0.10
+
+    # 2) Bloqueo global con X roja en 3+ slots simultáneos (CC/intargeteable): 0 casts
+    frames_cc = []
+    for i in range(35):
+        fr = np.full((h, w, 3), 20, dtype=np.uint8)
+        color = other_cc if (10 <= i <= 20) else other_lista
+        for tk in ("Q", "W", "E", "R"):
+            _pintar_slot(fr, tk, color)
+        frames_cc.append(fr)
+    arr_cc = np.stack(frames_cc, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr_cc)
+    casts_cc = habilidades_hud.detectar_casts(
+        video, 0.0, len(frames_cc) / 20.0, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert casts_cc == []
+
+
+def test_habilidades_multicast_top_gold_buffereado_y_expiracion_dorada(tmp_path, monkeypatch):
+    if habilidades_hud.cv2 is None:
+        pytest.skip("OpenCV no disponible")
+    video = tmp_path / "vod.mp4"
+    video.write_bytes(b"v")
+    h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
+
+    def _pintar_slot(fr, tecla, bgr, top_gold=False, borde_dorado=False):
+        sx, sy, sw, sh = habilidades_hud.SLOTS[tecla]
+        fr[sy:sy + sh, sx:sx + sw] = (40, 210, 250) if borde_dorado else (30, 30, 30)
+        m = 4 if borde_dorado else 2
+        fr[sy + m:sy + sh - m, sx + m:sx + sw - m] = bgr
+        if top_gold:
+            y0 = max(0, sy - 4)
+            fr[y0:sy, sx + 2:sx + sw - 2] = (30, 200, 240)
+
+    q_ready = (210, 150, 70)
+    q_cd = (145, 78, 22)
+    q_mid_low = (60, 55, 50)  # micro-CD terminando oscuro (baja saturación, b_cd=0, sin frame lista)
+    w_ready = (170, 165, 110)
+    w_cd = (145, 78, 22)
+
+    # Q: 3 cargas rápidas (i=6 -> 0.30s, i=17 -> 0.85s (0.55s < 0.70s), i=28 -> 1.40s buffereada)
+    # W: arranca en fase dorada activa (W2), expira en i=10..15 sin borde y entra en CD en i=16 (NO debe contar)
+    frames = []
+    for i in range(45):
+        fr = np.full((h, w, 3), 20, dtype=np.uint8)
+        if i < 6:
+            _pintar_slot(fr, "Q", q_ready, top_gold=False)
+        elif i < 13:
+            _pintar_slot(fr, "Q", q_cd, top_gold=True)
+        elif i < 17:
+            _pintar_slot(fr, "Q", q_ready, top_gold=True)
+        elif i < 25:
+            _pintar_slot(fr, "Q", q_cd, top_gold=True)
+        elif i < 28:
+            _pintar_slot(fr, "Q", q_mid_low, top_gold=True)
+        else:
+            _pintar_slot(fr, "Q", q_cd, top_gold=False)
+
+        if i < 10:
+            _pintar_slot(fr, "W", w_ready, borde_dorado=True)
+        elif i < 16:
+            _pintar_slot(fr, "W", w_ready, borde_dorado=False)
+        else:
+            _pintar_slot(fr, "W", w_cd, borde_dorado=False)
+        frames.append(fr)
+
+    arr = np.stack(frames, axis=0)
+    monkeypatch.setattr(habilidades_hud, "_leer_frames", lambda *a, **k: arr)
+    casts = habilidades_hud.detectar_casts(
+        video, 0.0, len(frames) / 20.0, usar_cache=False, region=habilidades_hud.REGION
+    )
+    assert [c["tecla"] for c in casts] == ["Q", "Q", "Q"]
+    assert all(c["tecla"] != "W" for c in casts)
+    assert abs(casts[0]["t"] - 0.30) <= 0.10
+    assert abs(casts[1]["t"] - 0.85) <= 0.10
+    assert abs(casts[2]["t"] - 1.40) <= 0.10
+    # Los íconos de recorte limpio no deben incluir el marco exterior completo (inset 2 px)
+    assert casts[0]["icono"].shape[0] <= habilidades_hud.SLOTS["Q"][3] - 4
+
+
 
 
 

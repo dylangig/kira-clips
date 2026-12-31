@@ -41,7 +41,7 @@ _SLOTS_REL_K1 = {
 _HUD_BANDA_AUTO = (620, 860, 640, 220)  # x, y, w, h
 _HUD_SCORE_MIN = 120.0
 FPS_ANALISIS = 20
-MAX_CASTS = 14
+MAX_CASTS = 20
 DEBOUNCE_S = 0.70
 DEBOUNCE_RECAST_S = 0.22
 PRE_LEAD_S = 0.05
@@ -49,7 +49,7 @@ BADGE_S = 0.85
 COMBO_GAP_S = 1.15
 COMBO_HOLD_MAX_S = 1.25
 MAX_EN_FILA = 4
-CACHE_VERSION = 6
+CACHE_VERSION = 7
 SIDECAR_CASTS = "habilidades_casts.json"
 PRE_HAB_SUFFIX = ".pre_hab.mp4"
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".m4v", ".flv", ".webm", ".ts", ".avi"}
@@ -479,6 +479,42 @@ def _correlacion_parches(a, b) -> float:
     return float(np.dot(af, bf) / (na * nb))
 
 
+def _recortar_icono_slot(frame, sx0: int, sy0: int, sx1: int, sy1: int):
+    """Recorta el ícono del slot con un inset limpio de 2 px cuando hay tamaño suficiente."""
+    w_s, h_s = sx1 - sx0, sy1 - sy0
+    if w_s >= 16 and h_s >= 16:
+        return frame[sy0 + 2:sy1 - 2, sx0 + 2:sx1 - 2].copy()
+    return frame[sy0:sy1, sx0:sx1].copy()
+
+
+def _elegir_icono_limpio(
+    frames,
+    idx: int,
+    slot_bounds: tuple[int, int, int, int],
+    v_clean,
+    b_cd,
+    wht_frac,
+    icono_ref,
+    *,
+    s_clean=None,
+    s_ref: float = 0.0,
+    permitir_ref: bool = True,
+):
+    """Elige un recorte limpio previo a ``idx`` evitando flashes blancos, desaturación y CD azul."""
+    sx0, sy0, sx1, sy1 = slot_bounds
+    n_fr = len(frames)
+    s_min = max(55.0, float(s_ref) * 0.65)
+    for offset in (1, 2, 3, 4):
+        k = idx - offset
+        if 0 <= k < n_fr:
+            s_ok = True if s_clean is None else (float(s_clean[k]) >= s_min)
+            if wht_frac[k] < 0.18 and b_cd[k] < 0.55 and v_clean[k] >= 95.0 and s_ok:
+                return _recortar_icono_slot(frames[k], sx0, sy0, sx1, sy1)
+    if permitir_ref and icono_ref is not None:
+        return icono_ref.copy()
+    return _recortar_icono_slot(frames[max(0, min(n_fr - 1, idx - 2))], sx0, sy0, sx1, sy1)
+
+
 def detectar_casts(
     video: Path,
     inicio: float,
@@ -493,7 +529,8 @@ def detectar_casts(
     - Auto-detecta la escala del HUD (0%..100%) cuando ``region`` es ``None``.
     - Excluye el texto blanco del contador de cooldown/costo para evitar disparos tardios en medio del CD.
     - Usa baseline relativo por slot (funciona bien con campeones de iconos azules como Sylas).
-    - Detecta recasts (ej. Sylas E1 -> E2, Lee Sin Q1 -> Q2) por cambio estructural persistente del icono.
+    - Detecta recasts (ej. Sylas E1 -> E2, Lee Sin Q1 -> Q2), bloqueos oscuros/resets (ej. Locke E)
+      y multi-casts rapidos/buffereados con barra dorada superior (ej. Locke Q1/Q2/Q3).
     """
     if cv2 is None or np is None or fin <= inicio:
         return []
@@ -534,9 +571,10 @@ def detectar_casts(
     hsv = np.array([cv2.cvtColor(f, cv2.COLOR_BGR2HSV) for f in frames])
     n_fr = len(frames)
     fh, fw = frames.shape[1:3]
-    min_lista, min_cd = 2, 3
     casts: list[dict] = []
 
+    # 1ª pasada: pre-cálculo de métricas por slot para poder detectar bloqueos globales (CC/muerte).
+    datos_slots: dict[str, dict] = {}
     for tecla, (sx, sy, sw, sh) in slots_eff.items():
         sx0, sy0 = max(0, sx), max(0, sy)
         sx1, sy1 = min(fw, sx + sw), min(fh, sy + sh)
@@ -565,17 +603,34 @@ def detectar_casts(
         ).mean(axis=1)
         ring_v = ring_h[..., 2].mean(axis=1)
 
+        # Franja superior de 5 px arriba del slot (barra dorada de duración multi-cast/recast)
+        top_y0 = max(0, sy0 - 5)
+        top_y1 = min(fh, sy0 + 1)
+        if top_y1 > top_y0:
+            top_h = hsv[:, top_y0:top_y1, sx0:sx1]
+            top_gold = (
+                (top_h[..., 0] >= 12)
+                & (top_h[..., 0] <= 38)
+                & (top_h[..., 1] >= 80)
+                & (top_h[..., 2] >= 120)
+            ).mean(axis=(1, 2))
+        else:
+            top_gold = np.zeros(n_fr, dtype=np.float32)
+
         z_hsv = hsv[:, iy0:iy1, ix0:ix1]
         z_bgr = frames[:, iy0:iy1, ix0:ix1]
         b_cd = np.empty(n_fr, dtype=np.float32)
         v_clean = np.empty(n_fr, dtype=np.float32)
         s_clean = np.empty(n_fr, dtype=np.float32)
         cyan_oom = np.empty(n_fr, dtype=np.float32)
+        wht_frac = np.empty(n_fr, dtype=np.float32)
+        red_x = np.empty(n_fr, dtype=np.float32)
         patches = np.empty((n_fr, 16, 16), dtype=np.float32)
 
         for i in range(n_fr):
             fr_h = z_hsv[i]
             white_txt = (fr_h[..., 1] < 45) & (fr_h[..., 2] > 185)
+            wht_frac[i] = float(white_txt.mean())
             valid = ~white_txt
             pix_h = fr_h[valid] if int(valid.sum()) >= 10 else fr_h.reshape(-1, 3)
             # Azul sólido característico del overlay de cooldown de LoL (excluye gota celeste sin maná y gris muerto)
@@ -593,13 +648,72 @@ def detectar_casts(
             cyan_oom[i] = float(
                 ((pix_h[:, 0] >= 82) & (pix_h[:, 0] <= 97) & (pix_h[:, 1] >= 90) & (pix_h[:, 2] >= 145)).mean()
             )
+            red_x[i] = float(
+                (((pix_h[:, 0] < 8) | (pix_h[:, 0] > 172)) & (pix_h[:, 1] > 100) & (pix_h[:, 2] > 70)).mean()
+            )
             p_norm = _parche_normalizado(z_bgr[i], fr_h)
             patches[i] = p_norm if p_norm is not None else 0.0
 
+        datos_slots[tecla] = {
+            "bounds": (sx0, sy0, sx1, sy1),
+            "gold_w": gold_w,
+            "ring_v": ring_v,
+            "top_gold": top_gold,
+            "b_cd": b_cd,
+            "v_clean": v_clean,
+            "s_clean": s_clean,
+            "cyan_oom": cyan_oom,
+            "wht_frac": wht_frac,
+            "red_x": red_x,
+            "patches": patches,
+        }
+
+    # Conteo por frame de slots bloqueados globalmente (CC / muerte / intargeteabilidad)
+    global_lock = np.zeros(n_fr, dtype=np.int32)
+    for i in range(n_fr):
+        i_end = min(n_fr, i + 3)
+        i_pre = max(0, i - 2)
+        cnt = 0
+        for d_s in datos_slots.values():
+            r_max = float(d_s["red_x"][i:i_end].max())
+            v_cur = float(d_s["v_clean"][i])
+            v_prev = float(d_s["v_clean"][i_pre])
+            if r_max >= 0.12 or (v_cur < 85.0 and v_prev >= 105.0):
+                cnt += 1
+        global_lock[i] = cnt
+
+    # 2ª pasada: máquina de estados por slot
+    for tecla, d_s in datos_slots.items():
+        sx0, sy0, sx1, sy1 = d_s["bounds"]
+        gold_w = d_s["gold_w"]
+        ring_v = d_s["ring_v"]
+        top_gold = d_s["top_gold"]
+        b_cd = d_s["b_cd"]
+        v_clean = d_s["v_clean"]
+        s_clean = d_s["s_clean"]
+        cyan_oom = d_s["cyan_oom"]
+        wht_frac = d_s["wht_frac"]
+        red_x = d_s["red_x"]
+        patches = d_s["patches"]
+
+        estado = "lista"
+        clean_ref = None
+        s_ref = 0.0
+        peak_gold_active = 0.0
+        gold_depleted_frames = 0
         ultimo_t = -999.0
         ultimo_tipo = "cast"
         recast_orig = None
         skip_recast_until = -1
+
+        # Inicializar clean_ref e identificar si el clip ya arranca con una fase dorada activa
+        for k_ini in range(min(3, n_fr)):
+            if clean_ref is None and v_clean[k_ini] >= 95.0 and b_cd[k_ini] <= 0.50 and wht_frac[k_ini] < 0.18 and red_x[k_ini] < 0.10:
+                clean_ref = _recortar_icono_slot(frames[k_ini], sx0, sy0, sx1, sy1)
+                s_ref = float(s_clean[k_ini])
+            if estado == "lista" and (gold_w[k_ini] >= 0.18 or top_gold[k_ini] >= 0.07):
+                estado = "activa_dorada"
+                peak_gold_active = max(float(gold_w[k_ini]), float(top_gold[k_ini]))
 
         for i in range(2, n_fr - 3):
             t = i / FPS_ANALISIS
@@ -608,22 +722,63 @@ def detectar_casts(
             pre_v = float(v_clean[i - 2:i].mean())
             pre_rv = float(ring_v[i - 2:i].mean())
 
+            # Actualizar seguimiento de fase dorada activa
+            if estado == "activa_dorada":
+                peak_gold_active = max(peak_gold_active, float(gold_w[i]), float(top_gold[i]))
+                if gold_w[i] <= 0.08 and top_gold[i] <= 0.02:
+                    gold_depleted_frames += 1
+                else:
+                    gold_depleted_frames = 0
+
+            # Recuperación a "lista" desde "activa_oscura" o "cd" (habilita resets de kill)
+            if estado in ("activa_oscura", "cd") and b_cd[i] <= 0.45 and v_clean[i] >= 100.0 and red_x[i] < 0.10:
+                estado = "lista"
+                peak_gold_active = 0.0
+                gold_depleted_frames = 0
+
+            # Actualizar ícono de referencia limpio en estado estable "lista"
+            if (
+                estado == "lista"
+                and v_clean[i] >= 95.0
+                and b_cd[i] <= 0.50
+                and wht_frac[i] < 0.18
+                and red_x[i] < 0.10
+                and i >= skip_recast_until
+            ):
+                clean_ref = _recortar_icono_slot(frames[i], sx0, sy0, sx1, sy1)
+                s_ref = float(s_clean[i])
+
+            post_cd_min = float(b_cd[i:i + 3].min())
+            post_cd_mean = float(b_cd[i:i + 3].mean())
+            post_v = float(v_clean[i:i + 3].mean())
+            post_gw_mean = float(gold_w[i:i + 3].mean())
+
             # 1) Recast A / habilidad activa: borde dorado brillante en el perímetro
-            #    (directo como Sylas E1 / Akali W, o tras vuelo de proyectil como Akali E1 / Lee Sin Q1)
+            #    (directo como Sylas E1 / Akali W, con micro-CD interno como Locke W1,
+            #     o tras vuelo como Akali E1 / Lee Sin Q1)
             if i >= 3 and i >= skip_recast_until:
                 pre_gw_max = float(gold_w[i - 3:i].max())
                 post_gw_min = float(gold_w[i:i + 3].min())
                 post_rv = float(ring_v[i:i + 3].mean())
-                if (
+                borde_dorado_clasico = (
                     pre_gw_max <= 0.25
                     and post_gw_min >= 0.34
                     and post_rv >= 112.0
                     and (post_rv - pre_rv) >= 16.0
-                ):
+                )
+                borde_dorado_con_microcd = (
+                    pre_gw_max <= 0.15
+                    and post_gw_min >= 0.28
+                    and post_rv >= 120.0
+                    and (post_rv - pre_rv) >= 6.0
+                    and post_cd_min >= 0.65
+                    and (post_cd_mean - pre_cd_mean) >= 0.35
+                )
+                if borde_dorado_clasico or borde_dorado_con_microcd:
                     cast_i = None
                     if pre_cd_max <= 0.48 and pre_v >= 90.0:
                         cast_i = i
-                    elif pre_cd_max <= 0.20 and pre_v < 70.0:
+                    elif borde_dorado_clasico and pre_cd_max <= 0.20 and pre_v < 70.0:
                         # Proyectil en vuelo: retroceder al último instante en que el ícono estaba listo
                         for j in range(i - 1, max(1, i - 14), -1):
                             if b_cd[j - 1] <= 0.48 and v_clean[j - 1] >= 88.0 and gold_w[j - 1] <= 0.25:
@@ -632,19 +787,59 @@ def detectar_casts(
                     if cast_i is not None:
                         t_c = cast_i / FPS_ANALISIS
                         if t_c - ultimo_t >= DEBOUNCE_RECAST_S:
-                            icono = frames[max(0, cast_i - 2), sy0:sy1, sx0:sx1].copy()
+                            icono = _elegir_icono_limpio(
+                                frames, cast_i, (sx0, sy0, sx1, sy1),
+                                v_clean, b_cd, wht_frac, clean_ref,
+                                s_clean=s_clean, s_ref=s_ref,
+                            )
                             casts.append({"t": round(t_c, 2), "tecla": tecla, "icono": icono, "tipo": "recast"})
                             ultimo_t = t_c
                             ultimo_tipo = "recast"
+                            estado = "activa_dorada"
+                            peak_gold_active = float(gold_w[i:i + 3].max())
+                            gold_depleted_frames = 0
                             recast_orig = patches[max(0, cast_i - 3):cast_i].mean(axis=0)
                             skip_recast_until = i + 5
                             continue
 
-            # 2) Cast normal: lista (brillante, sin CD) -> cooldown azul sólido de LoL (sin borde dorado de recast)
-            post_cd_min = float(b_cd[i:i + 3].min())
-            post_cd_mean = float(b_cd[i:i + 3].mean())
-            post_v = float(v_clean[i:i + 3].mean())
-            post_gw_mean = float(gold_w[i:i + 3].mean())
+            # 2) Cast con bloqueo oscuro / estado activo (Locke E, dashes/channels con o sin reset)
+            if (
+                estado != "activa_oscura"
+                and i >= skip_recast_until
+                and int(global_lock[i]) < 3
+                and float(red_x[i:i + 3].max()) < 0.12
+                and float(red_x[max(0, i - 2):i].max()) < 0.10
+                and pre_cd_max <= 0.52
+                and pre_v >= 95.0
+                and pre_rv >= 78.0
+                and float(v_clean[i:i + 3].max()) <= 75.0
+                and (pre_v - post_v) >= 45.0
+                and (pre_rv - float(ring_v[i:i + 3].mean())) >= 28.0
+                and post_cd_min < 0.65
+                and post_gw_mean < 0.25
+            ):
+                cast_i = i
+                if i >= 2 and float(s_clean[i - 1] - s_clean[i - 2]) >= 35.0:
+                    cast_i = i - 1
+                t_c = cast_i / FPS_ANALISIS
+                deb_lock = DEBOUNCE_RECAST_S if (estado == "lista" or ultimo_tipo == "recast") else 0.30
+                if t_c - ultimo_t >= deb_lock:
+                    icono = _elegir_icono_limpio(
+                        frames, cast_i, (sx0, sy0, sx1, sy1),
+                        v_clean, b_cd, wht_frac, clean_ref,
+                        s_clean=s_clean, s_ref=s_ref,
+                    )
+                    casts.append({"t": round(t_c, 2), "tecla": tecla, "icono": icono, "tipo": "cast"})
+                    ultimo_t = t_c
+                    ultimo_tipo = "cast"
+                    estado = "activa_oscura"
+                    peak_gold_active = 0.0
+                    gold_depleted_frames = 0
+                    recast_orig = None
+                    skip_recast_until = i + 4
+                    continue
+
+            # 3a) Cast normal: lista/activa_dorada -> cooldown azul sólido de LoL
             if (
                 pre_cd_max <= 0.48
                 and pre_v >= 90.0
@@ -653,17 +848,63 @@ def detectar_casts(
                 and post_gw_mean < 0.25
                 and (pre_v - post_v >= 12.0 or pre_rv >= 82.0)
             ):
-                deb_req = DEBOUNCE_RECAST_S if ultimo_tipo == "recast" else DEBOUNCE_S
+                if estado == "activa_oscura":
+                    # Ya fue registrado al entrar en bloqueo oscuro
+                    estado = "cd"
+                    peak_gold_active = 0.0
+                    gold_depleted_frames = 0
+                    continue
+                if estado == "activa_dorada" and peak_gold_active >= 0.18 and gold_depleted_frames >= 3:
+                    # El borde dorado se agotó por timeout antes de entrar en CD: no es un cast nuevo
+                    estado = "cd"
+                    peak_gold_active = 0.0
+                    gold_depleted_frames = 0
+                    continue
+                top_gold_win_max = float(top_gold[max(0, i - 2):min(n_fr, i + 3)].max())
+                es_multicast = top_gold_win_max >= 0.05
+                deb_req = DEBOUNCE_RECAST_S if (es_multicast or ultimo_tipo == "recast" or estado == "activa_dorada") else DEBOUNCE_S
                 if t - ultimo_t >= deb_req:
-                    icono = frames[max(0, i - 2), sy0:sy1, sx0:sx1].copy()
-                    casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": "cast"})
+                    icono = _elegir_icono_limpio(
+                        frames, i, (sx0, sy0, sx1, sy1),
+                        v_clean, b_cd, wht_frac, clean_ref,
+                        s_clean=s_clean, s_ref=s_ref,
+                    )
+                    tipo_ev = "recast" if float(top_gold[i:min(n_fr, i + 3)].mean()) >= 0.05 else "cast"
+                    casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": tipo_ev})
                     ultimo_t = t
-                    ultimo_tipo = "cast"
+                    ultimo_tipo = tipo_ev
+                    estado = "cd"
+                    peak_gold_active = 0.0
+                    gold_depleted_frames = 0
                     recast_orig = None
                     skip_recast_until = i + 3
                     continue
 
-            # 3) Recast B: robo de ulti / cambio estructural de dibujo sin borde dorado completo (ej. Sylas R1 -> ulti robada)
+            # 3b) Cast buffereado / reinicio del barrido radial en multi-cast (con top_gold activo)
+            top_gold_buf = float(top_gold[max(0, i - 2):min(n_fr, i + 2)].max())
+            if (
+                top_gold_buf >= 0.05
+                and estado in ("cd", "lista")
+                and post_gw_mean < 0.25
+                and (float(b_cd[i - 1]) <= 0.42 or float(wht_frac[i - 1]) >= 0.25)
+                and post_cd_min >= 0.68
+                and (post_cd_mean - float(b_cd[max(0, i - 2):i].min())) >= 0.35
+                and t - ultimo_t >= DEBOUNCE_RECAST_S
+            ):
+                icono = _elegir_icono_limpio(
+                    frames, i, (sx0, sy0, sx1, sy1),
+                    v_clean, b_cd, wht_frac, clean_ref,
+                    s_clean=s_clean, s_ref=s_ref,
+                )
+                casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": "recast"})
+                ultimo_t = t
+                ultimo_tipo = "recast"
+                estado = "cd"
+                recast_orig = None
+                skip_recast_until = i + 3
+                continue
+
+            # 4) Recast B: robo de ulti / cambio estructural de dibujo sin borde dorado completo (ej. Sylas R1 -> ulti robada)
             if i >= 3 and i + 5 <= n_fr and i >= skip_recast_until:
                 if (
                     pre_cd_max <= 0.45
@@ -687,7 +928,12 @@ def detectar_casts(
                             skip_recast_until = i + 5
                             continue
                         if t - ultimo_t >= DEBOUNCE_RECAST_S:
-                            icono = frames[max(0, i - 2), sy0:sy1, sx0:sx1].copy()
+                            icono = _elegir_icono_limpio(
+                                frames, i, (sx0, sy0, sx1, sy1),
+                                v_clean, b_cd, wht_frac, clean_ref,
+                                s_clean=s_clean, s_ref=s_ref,
+                                permitir_ref=False,
+                            )
                             casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono, "tipo": "recast"})
                             ultimo_t = t
                             ultimo_tipo = "recast"

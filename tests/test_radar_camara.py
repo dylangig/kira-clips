@@ -9,7 +9,12 @@ import numpy as np
 import pytest
 
 from radar_camara import (
+    ALTO_ANALISIS,
+    ANCHO_ANALISIS,
     ANCHO_VENTANA,
+    GAME_H,
+    GAME_W,
+    GAME_Y,
     MAX_IZQUIERDA,
     X_REPOSO,
     calcular_trayectoria,
@@ -157,7 +162,7 @@ def test_debug_video_generado(tmp_path):
     rojo = (220, 40, 40)
     for f in range(n):
         t = f / 30.0
-        frame = np.zeros((486, 864, 3), dtype=np.uint8)
+        frame = np.zeros((ALTO_ANALISIS, ANCHO_ANALISIS, 3), dtype=np.uint8)
         frame[:] = (30, 30, 50)
         # me
         cv2.rectangle(frame, (400, 240), (460, 246), amarillo, -1)
@@ -170,9 +175,9 @@ def test_debug_video_generado(tmp_path):
     for fr in frames:
         full = np.zeros((1080, 1920, 3), dtype=np.uint8)
         full[:] = (30, 30, 50)
-        # game region origin (108,50), escala x2
-        roi = cv2.resize(fr, (1728, 972), interpolation=cv2.INTER_NEAREST)
-        full[50:50 + 972, 108:108 + 1728] = roi
+        # game region origin (96, GAME_Y), escala x2
+        roi = cv2.resize(fr, (GAME_W, GAME_H), interpolation=cv2.INTER_NEAREST)
+        full[GAME_Y:GAME_Y + GAME_H, 96:96 + GAME_W] = roi
         full_frames.append(full)
     video = tmp_path / "clip.mp4"
     _generar_video_rgb(full_frames, video, fps=30)
@@ -254,7 +259,7 @@ def test_ffmpeg_acepta_expresion_crop(tmp_path):
     cmd = [
         "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
         "-i", str(video),
-        "-vf", f"crop={GAME_CROP},crop=820:972:'{expr}':0,scale=1080:1280",
+        "-vf", f"crop={GAME_CROP},crop=820:{GAME_H}:'{expr}':0,scale=1080:1280",
         "-t", "2",
         "-c:v", "libx264", "-preset", "fast", "-pix_fmt", "yuv420p",
         str(salida),
@@ -328,14 +333,14 @@ def test_obtener_trayectoria_clip_directo_ventana(tmp_path):
     frames = []
     amarillo = (230, 200, 40)
     for f in range(dur_total * fps_src):
-        fr = np.zeros((486, 864, 3), dtype=np.uint8)
+        fr = np.zeros((ALTO_ANALISIS, ANCHO_ANALISIS, 3), dtype=np.uint8)
         fr[:] = (30, 30, 50)
         cx = 400 + min(220, f * 3)
         cv2.rectangle(fr, (cx - 30, 240), (cx + 30, 246), amarillo, -1)
         full = np.zeros((1080, 1920, 3), dtype=np.uint8)
         full[:] = (30, 30, 50)
-        roi = cv2.resize(fr, (1728, 972), interpolation=cv2.INTER_NEAREST)
-        full[50:50 + 972, 108:108 + 1728] = roi
+        roi = cv2.resize(fr, (GAME_W, GAME_H), interpolation=cv2.INTER_NEAREST)
+        full[GAME_Y:GAME_Y + GAME_H, 96:96 + GAME_W] = roi
         frames.append(full)
     video = tmp_path / "vod_ventana.mp4"
     _generar_video_rgb(frames, video, fps=fps_src)
@@ -346,4 +351,96 @@ def test_obtener_trayectoria_clip_directo_ventana(tmp_path):
     # Todos los tiempos relativos deben caer en la ventana [0, ~2.0s], no en el resto del VOD
     assert all(0.0 <= t <= 2.3 for t, _x in pts)
     assert all(0.0 <= x <= MAX_IZQUIERDA for _t, x in pts)
+
+
+def test_dash_rapido_no_marca_salto_de_camara(monkeypatch):
+    import radar_camara
+
+    fps = 15
+    # Fondo con textura estática (sin movimiento de cámara)
+    base = np.zeros((ALTO_ANALISIS, ANCHO_ANALISIS, 3), dtype=np.uint8)
+    rng = np.random.default_rng(7)
+    base[:] = rng.integers(15, 70, size=(ALTO_ANALISIS, ANCHO_ANALISIS, 3), dtype=np.uint8)
+    amarillo = (230, 200, 40)
+    rojo = (220, 40, 40)
+
+    seq = []
+    for i in range(20):
+        fr = base.copy()
+        # `yo` da un dash > 240 px originales (120 px en análisis) en el frame 10
+        yo_cx = 300 if i < 10 else 430
+        cv2.rectangle(fr, (yo_cx - 30, 200), (yo_cx + 30, 206), amarillo, -1)
+        # enemigo quieto (sin salto global de cámara)
+        cv2.rectangle(fr, (520, 210), (580, 216), rojo, -1)
+        seq.append((i / fps, fr))
+
+    monkeypatch.setattr(radar_camara, "leer_frames", lambda *a, **k: iter(seq))
+    camino = radar_camara.analizar(Path("fake.mp4"), None, fps, generar_debug=False, duracion=20 / fps, silencioso=True)
+    assert camino["saltos"] == []
+    # Tras el dash, la ventana debe avanzar hacia la nueva posición de `yo` (860 px)
+    assert camino["trayectoria"][-1]["x"] > camino["trayectoria"][5]["x"] + 60
+
+
+def test_dano_lejano_sin_momento_no_abandona_a_yo():
+    fps = 15
+    n = 90
+    tiempos = [i / fps for i in range(n)]
+    yo_x = 500
+    frames_info = [{"t": tiempos[i], "barras": [], "dano": [], "salto": False, "yo_x": yo_x} for i in range(n)]
+    dano_eventos = [{"t": 2.0, "x": 1600, "y": 400, "barra_id": 1, "magnitud": 0.4}]
+    x = calcular_trayectoria(frames_info, [yo_x] * n, dano_eventos, [], fps, seguir_dano=True)
+    for wx in x:
+        assert wx <= yo_x <= wx + ANCHO_VENTANA, f"yo={yo_x} salió de ventana [{wx}, {wx + ANCHO_VENTANA}]"
+
+
+def test_interpolacion_hueco_corto_sin_saltar_a_chat():
+    fps = 15
+    n = 60
+    tiempos = [i / fps for i in range(n)]
+    frames_info = []
+    for i in range(n):
+        if i < 15:
+            yo_v = 500
+        elif i < 26:  # 0.73 s de hueco
+            yo_v = None
+        else:
+            yo_v = 800
+        frames_info.append({
+            "t": tiempos[i],
+            "barras": [{"tipo": "enemigo", "x": 1500, "y": 760, "w": 80, "h": 10, "salud": 1.0, "estatico": True}],
+            "dano": [],
+            "salto": False,
+            "yo_x": yo_v,
+        })
+    x = calcular_trayectoria(frames_info, None, [], [], fps)
+    # Durante el hueco no debe saltar hacia x=1500 (winX=760)
+    assert max(x[15:26]) < 520
+    assert x[25] >= x[14]
+
+
+def test_momentos_solapados_sin_latigazo():
+    fps = 15
+    n = 150
+    tiempos = [i / fps for i in range(n)]
+    frames_info = [{"t": tiempos[i], "barras": [], "dano": [], "salto": False, "yo_x": 790} for i in range(n)]
+    dano_eventos = [
+        {"t": 4.9, "x": 1080, "y": 140, "barra_id": 1, "magnitud": 0.4},
+        {"t": 6.4, "x": 860, "y": 160, "barra_id": 2, "magnitud": 0.35},
+        {"t": 7.6, "x": 760, "y": 240, "barra_id": 3, "magnitud": 0.4},
+    ]
+    x = calcular_trayectoria(frames_info, [790] * n, dano_eventos, [], fps, momentos_rel=[5.0, 7.65])
+    # Ningún salto brusco entre cuadros consecutivos
+    max_delta = max(abs(x[i] - x[i - 1]) for i in range(1, n))
+    assert max_delta <= 35, f"Latigazo detectado: max_delta={max_delta} px/frame"
+    for wx in x:
+        assert wx <= 790 <= wx + ANCHO_VENTANA
+
+
+def test_filtro_texto_fragmentado_no_es_barra():
+    frame = np.zeros((ALTO_ANALISIS, ANCHO_ANALISIS, 3), dtype=np.uint8)
+    frame[:] = (30, 30, 50)
+    # Simular letras rojas fragmentadas en el chat (huecos horizontales que MORPH_CLOSE uniría)
+    for k in range(0, 54, 10):
+        cv2.rectangle(frame, (380 + k, 320), (380 + k + 2, 325), (220, 40, 40), -1)
+    assert detectar_barras(frame) == []
 

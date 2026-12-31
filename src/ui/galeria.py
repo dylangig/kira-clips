@@ -1443,6 +1443,36 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 meta_d = _leer_json_dict(jp)
                 meta_d["subtitulos_config"] = cfg_sub
                 jp.write_text(json.dumps(meta_d, ensure_ascii=False, indent=2), encoding="utf-8")
+
+                # Sincronizar respaldo pre_hab y re-aplicar habilidades si el clip ya las tenía activas
+                pre_hab_sub = vp.with_name(vp.stem + ".pre_hab.mp4")
+                if bool(meta_d.get("habilidades_aplicadas")) and (carp_p / "habilidades_casts.json").is_file():
+                    try:
+                        import habilidades_hud as _hab_hud_sub
+                        casts_sub = _hab_hud_sub.cargar_casts_clip(carp_p)
+                        if casts_sub:
+                            shutil.copy2(vp, pre_hab_sub)
+                            enc_args_hab = None
+                            try:
+                                _enc_nom_s = rg._detectar_encoder_video(ffmpeg_bin)
+                                enc_args_hab = list(rg._ENCODER_ARGS_MAP.get(_enc_nom_s, [])) or None
+                            except Exception:
+                                enc_args_hab = None
+                            _hab_hud_sub.renderizar_casts_en_clip(
+                                vp,
+                                casts_sub,
+                                ffmpeg_bin=ffmpeg_bin,
+                                enc_args=enc_args_hab,
+                                config=config,
+                                guardar_backup_pre_hab=True,
+                            )
+                    except Exception:
+                        pass
+                elif pre_hab_sub.exists():
+                    try:
+                        pre_hab_sub.unlink(missing_ok=True)
+                    except OSError:
+                        pass
             except Exception as ex:
                 err = str(ex)
                 try:
@@ -4594,6 +4624,13 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
                 n_casts = len(casts)
                 if casts:
+                    meta_pre_hab = _leer_json_dict(carpeta_p / "metadata.json")
+                    pre_hab_old = vp.with_name(vp.stem + ".pre_hab.mp4")
+                    if not bool((meta_pre_hab or {}).get("habilidades_aplicadas")) and pre_hab_old.exists():
+                        try:
+                            pre_hab_old.unlink(missing_ok=True)
+                        except OSError:
+                            pass
                     enc_args = None
                     try:
                         import render_graficos as _rg_h

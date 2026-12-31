@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.8.0"
+APP_VERSION = "4.8.1"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.8.1": (
+        "Detección mejorada de Q/W/E/R en resets y multi-cast, cámara más precisa y recorte HUD limpio",
+        [
+            "Mejor detección de habilidades Q/W/E/R en campeones con resets, bloqueos oscuros y cargas rápidas (como Locke, Akali y similares), evitando falsos casts por expiración y guardando íconos más limpios sin flashes blancos.",
+            "Cámara dinámica más fluida y centrada en vos: ya no pierde al campeón por daños lejanos, distingue dashes rápidos de saltos reales de cámara, ignora texto del chat/HUD y suaviza peleas con varias kills seguidas.",
+            "Recorte 9:16 más limpio sin el HUD cortado debajo de la barra de progreso y preservación automática de habilidades al aplicar subtítulos en Galería.",
+        ],
+    ),
     "4.8.0": (
         "Copy gamer natural, ahorro de cuota IA, interfaz más fluida y paquete completo",
         [
@@ -178,6 +186,29 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.8.1": {
+        "fecha": "31 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Detección Q/W/E/R mejorada para resets y multi-casts rápidos.",
+                "Reconoce habilidades con bloqueo oscuro o resets sin CD azul (como E de Locke), cargas rápidas/buffereadas con barra dorada superior (Q1/Q2/Q3), recasts con micro-CD interno e íconos limpios sin flashes blancos.",
+            ),
+            (
+                "Cámara dinámica centrada en el campeón (\"yo primero\").",
+                "Ya no abandona al personaje por daños lejanos, distingue dashes de saltos reales de cámara, filtra barras falsas del chat/HUD, interpola huecos cortos y suaviza secuencias multi-kill.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Recorte 9:16 limpio sobre la barra de progreso.",
+                "El recorte vertical ahora termina arriba de la barra de habilidades del HUD para que la barra de progreso no se superponga con los íconos del juego al pie del clip.",
+            ),
+            (
+                "Sincronización entre subtítulos, barra de progreso y habilidades.",
+                "Al aplicar subtítulos o barra de progreso en Galería sobre un clip que ya tenía habilidades puestas, los badges se preservan automáticamente y se sincroniza el respaldo previo.",
+            ),
+        ],
+    },
     "4.8.0": {
         "fecha": "30 de diciembre de 2026",
         "nuevas": [

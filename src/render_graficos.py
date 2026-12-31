@@ -1078,7 +1078,7 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
     kda_crop = _crop_normalizado(layout.get("kda"),
                                  _crop_constante("KDA_CROP", "372:22:1535:4"), escala)
     stat_crop = _crop_constante("STAT_CROP", "390:76:1530:691")
-    game_crop = _crop_constante("GAME_CROP", "1728:972:96:50")
+    game_crop = _crop_constante("GAME_CROP", "1728:944:96:20")
 
     # Capas que realmente necesitan una copia de la entrada normalizada.
     nombre_preset_low = str(layout.get("layout_preset") or layout.get("preset") or "").lower()
@@ -1169,7 +1169,7 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
     expr_limpia = str(crop_x_expr).strip().replace("'", "") if crop_x_expr else ""
     if expr_limpia:
         ancho_v = 820
-        alto_v = int(globals().get("GAME_H", 972))
+        alto_v = int(globals().get("GAME_H", 944))
         try:
             import radar_camara as _rc
             ancho_v = int(getattr(_rc, "ANCHO_VENTANA", 820))

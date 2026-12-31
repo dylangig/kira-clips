@@ -619,17 +619,38 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
     if usar_radar and _rc_mod is not None and callable(getattr(_rc_mod, 'obtener_trayectoria_clip', None)):
         try:
             momentos_rel = []
-            for _clave_ev in ('ultimo_evento_clave', 'ultimo_evento', 'ultimo_evento_ts',
-                              'fin_evento', 'evento_final', 'last_key_event'):
-                _val_ev = corte.get(_clave_ev)
-                if _val_ev is not None:
+            _moms_rel_raw = corte.get('momentos_rel')
+            if isinstance(_moms_rel_raw, list) and _moms_rel_raw:
+                for _m_item in _moms_rel_raw:
                     try:
-                        _t_rel = float(_val_ev) - inicio
-                        if 0.0 <= _t_rel <= duracion:
-                            momentos_rel.append(_t_rel)
-                        break
+                        _mv = float(_m_item.get('t') if isinstance(_m_item, dict) else _m_item)
+                        if 0.0 <= _mv <= duracion:
+                            momentos_rel.append(_mv)
                     except (TypeError, ValueError):
                         pass
+            if not momentos_rel and isinstance(corte.get('momentos'), list) and corte.get('momentos'):
+                for _m_item in corte['momentos']:
+                    try:
+                        _mv = float(_m_item.get('t') if isinstance(_m_item, dict) else _m_item)
+                        _t_rel = (_mv - inicio) if _mv >= inicio else _mv
+                        if 0.0 <= _t_rel <= duracion:
+                            momentos_rel.append(_t_rel)
+                    except (TypeError, ValueError):
+                        pass
+            if not momentos_rel:
+                for _clave_ev in ('ultimo_evento_clave', 'ultimo_evento', 'ultimo_evento_ts',
+                                  'fin_evento', 'evento_final', 'last_key_event'):
+                    _val_ev = corte.get(_clave_ev)
+                    if _val_ev is not None:
+                        try:
+                            _t_rel = float(_val_ev) - inicio
+                            if 0.0 <= _t_rel <= duracion:
+                                momentos_rel.append(_t_rel)
+                            break
+                        except (TypeError, ValueError):
+                            pass
+            if momentos_rel:
+                momentos_rel = sorted(momentos_rel)
             puntos = _rc_mod.obtener_trayectoria_clip(
                 video_path, inicio, fin,
                 momentos_rel=momentos_rel or None,
